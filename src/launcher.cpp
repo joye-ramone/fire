@@ -1,4 +1,5 @@
 #include "launcher.h"
+#include "calc.h"
 
 #include <windows.h>
 #include <endpointvolume.h>
@@ -369,6 +370,24 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
             copy_text_to_clipboard(buf);
             return SpecialAction::None;
         }
+        if (item.target.rfind(L"tf:", 0) == 0) {
+            std::wstring clip_text;
+            if (OpenClipboard(nullptr)) {
+                HANDLE h = GetClipboardData(CF_UNICODETEXT);
+                if (h) {
+                    const wchar_t* ptr = static_cast<const wchar_t*>(GlobalLock(h));
+                    if (ptr) {
+                        clip_text.assign(ptr);
+                        GlobalUnlock(h);
+                    }
+                }
+                CloseClipboard();
+            }
+            if (auto out = apply_text_transform(item.target, clip_text)) {
+                copy_text_to_clipboard(*out);
+            }
+            return SpecialAction::None;
+        }
         copy_text_to_clipboard(item.target);
         return SpecialAction::None;
     }
@@ -379,14 +398,26 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
         return SpecialAction::KeepOpen;
     }
 
-    // Running process -> terminate PID and refresh process list
-    if (item.kind == SourceKind::Proc && item.pid != 0) {
+    // Running process or listening port -> terminate PID and refresh
+    if ((item.kind == SourceKind::Proc || item.kind == SourceKind::Port) && item.pid != 0) {
         HANDLE hproc = OpenProcess(PROCESS_TERMINATE, FALSE, item.pid);
         if (hproc) {
             TerminateProcess(hproc, 1);
             CloseHandle(hproc);
         }
         return SpecialAction::RefreshProcs;
+    }
+
+    // Windows Service -> start or stop via elevated sc.exe
+    if (item.kind == SourceKind::Service) {
+        bool stop = (item.target.rfind(L"svc:stop:", 0) == 0);
+        bool start = (item.target.rfind(L"svc:start:", 0) == 0);
+        if (stop || start) {
+            std::wstring svc_name = item.target.substr(stop ? 9 : 10);
+            std::wstring args = std::wstring(stop ? L"stop \"" : L"start \"") + svc_name + L"\"";
+            ShellExecuteW(nullptr, L"runas", L"sc.exe", args.c_str(), nullptr, SW_HIDE);
+        }
+        return SpecialAction::None;
     }
 
     // Repo folder: Enter opens Explorer, Ctrl+Enter opens Windows Terminal in repo

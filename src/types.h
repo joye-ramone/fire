@@ -16,6 +16,8 @@ enum class SourceKind {
     Window,   // Open top-level window switcher
     Clip,     // Clipboard history
     Proc,     // Running process (Enter terminates)
+    Port,     // Listening TCP port (Enter terminates owning process)
+    Service,  // Windows service (Enter starts/stops)
     Snippet,  // Text snippet / generator (Enter copies)
     Repo,     // Git repo / project folder
     Ssh,      // ~/.ssh/config host
@@ -38,6 +40,8 @@ inline const wchar_t* source_tag(SourceKind kind) {
         case SourceKind::Window:   return L"<Window>";
         case SourceKind::Clip:     return L"<Clip>";
         case SourceKind::Proc:     return L"<Proc>";
+        case SourceKind::Port:     return L"<Port>";
+        case SourceKind::Service:  return L"<Svc>";
         case SourceKind::Snippet:  return L"<Snip>";
         case SourceKind::Repo:     return L"<Repo>";
         case SourceKind::Ssh:      return L"<SSH>";
@@ -110,6 +114,12 @@ struct CustomMenu {
     std::vector<Item> items;
 };
 
+struct FolderRule {
+    std::wstring              path;
+    std::vector<std::wstring> extensions; // lowercase with dot, e.g. ".exe"; empty = default list
+    int                       max_depth = -1; // -1 = unlimited recursion
+};
+
 struct AppConfig {
     std::wstring font_name     = L"Consolas";
     float        font_size     = 18.0f;
@@ -117,6 +127,8 @@ struct AppConfig {
     int          max_visible   = 14;
     uint32_t     hotkey_mods   = 0x0001; // MOD_ALT
     uint32_t     hotkey_vk     = 0x20;   // VK_SPACE
+    std::wstring editor;                 // optional favorite editor for Quick Actions (e.g. "code", "notepad++")
+    std::wstring file_manager;           // optional favorite file manager (e.g. "far.exe", "totalcmd64.exe")
     bool         enable_apps       = true;
     bool         enable_uwp        = true;
     bool         enable_settings   = true;
@@ -138,7 +150,8 @@ struct AppConfig {
 
     std::vector<std::wstring> exclude_patterns;
     std::vector<RatingRule>   rating_rules; // [ratings] pattern = +/-score
-    std::vector<std::wstring> tool_folders; // e.g. C:\tools
+    std::vector<std::wstring> tool_folders; // paths for FolderWatcher
+    std::vector<FolderRule>   folder_rules; // parsed [folders] rules with optional ext/depth filters
     std::vector<std::wstring> repo_folders; // e.g. C:\repos
     std::vector<WebSearchDef> web_searches;
     std::vector<Item>         custom_items;

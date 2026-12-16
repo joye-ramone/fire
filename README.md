@@ -30,10 +30,10 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 | Tab | Key | What It Reaches |
 |---|---|---|
-| `0All` | `F10` | Multi-word + 1-typo fuzzy search across Apps, Tools, Settings, Windows, Tiling, Repos, SSH, Bookmarks, Snippets |
-| `1Recent` | `F1` | *(Default)* Launch history sorted newest-first; auto-switches to `0All` when typing something new |
-| `2Commands` | `F2` | `[commands]` (supports `{1}` args & `;;` multi-launch), `[snippets]`, UUID/timestamp generators, `[menu:*]` submenus |
-| `3Tools` | `F3` | Watched `[folders]` (0% idle CPU change detection), `[repos]`, `~/.ssh/config`, Quick Folders & Drives (with inline `\...\` compact paths) |
+| `0All` | `F10` | Multi-word + 1-typo fuzzy search across all sources; supports `<type>:` prefix filters (`web:`, `repo:`, `ssh:`, `snip:`, `tf:`, `port:`, `svc:`, `menu:`, `tool:`, `app:`, `cmd:`, `set:`, `sys:`) |
+| `1Recent` | `F1` | *(Default)* Launch history sorted newest-first with background icon pre-warming; auto-switches to `0All` when typing something new |
+| `2Commands` | `F2` | `[commands]` (supports `{1}` args & `;;` multi-launch), `[snippets]`, UUID/timestamp generators, clipboard transforms (`tf:`), `[menu:*]` submenus |
+| `3Tools` | `F3` | Watched `[folders]` (supports `path \| *.ext \| depth=N` filters, 0% idle CPU), `[repos]`, `~/.ssh/config`, Quick Folders & Drives (with inline `\...\` compact paths) |
 | `4Apps` | `F4` | Start Menu (`.lnk`/`.exe`), Windows `App Paths` registry, and UWP / Microsoft Store apps |
 | `5Win` | `F5` | Live open window switcher (`w <query>`) with async 32×32 window icons |
 | `6Settings` | `F6` | `ms-settings:*`, classic `.cpl`/`.msc` tools, Core Audio Volume/Mic/Output Switcher, Window Tiling, Power & Autostart (`$ <query>`, with natural-language synonym dictionary: `uninstall`, `remove app`, `dark mode`, `firewall`, `partitions`, `env`, etc.) |
@@ -48,8 +48,11 @@ Plus:
 - **Window Tiling (`Window Tiling »` / `tile ...`):** Acts on the previously active window — *Left/Right/Top/Bottom Half*, *Center 75%*, *Maximize/Restore*, *Next Monitor*, *Toggle Always On Top*.
 - **Confirmation Dialogs:** Far-style `Yes / No` modal before destructive actions (*Restart*, *Shut Down*, *Sign Out*, *Empty Recycle Bin*, *Kill Process*).
 - **Live Path Browser:** Type `C:\...` or `F:\...` to browse directories live (`Enter` drills into folders, `Ctrl+Enter` opens Windows Terminal there).
-- **Quick Calculator, Notes & Timer:** `23*47`, `0xff + 16`, 10-digit Unix timestamps · `note <text>` → `fire_notes.md` · `timer 5m coffee`.
-- **Quick Actions (`Ctrl+K` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, open containing folder.
+- **Listening Port Inspector (`port:` / `Listening Ports »`):** Async `GetExtendedTcpTable` (IPv4 + IPv6) showing `:port  exe  [PID]`, full `.exe` path, and icon — `Enter` confirms and kills the owning process.
+- **Windows Services Control (`svc:` / `Windows Services »`):** Async service list (`[Running]` / `[Stopped]`) with confirmation dialog to start/stop services via elevated `sc.exe`.
+- **Clipboard Transforms (`tf:`):** Instant transforms on current clipboard text — **JSON Pretty-Print / Minify**, **Base64 Encode / Decode**, **URL Encode / Decode**, **UPPER / lower**, **Strip Newlines**, and **SHA-256 Hash** (`Enter` copies, `Ctrl+Enter` pastes directly).
+- **Quick Calculator, Unit Converter, Notes & Timer:** `23*47`, `0xff + 0b10110`, `100 km to mi`, `4096 mb to gb`, `72 f to c`, 10-digit Unix timestamps · `note <text>` → `fire_notes.md` · `timer 5m coffee`.
+- **Quick Actions (`Ctrl+K` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, open containing folder, plus **Open in Editor** / **Open in File Manager** (when `editor` / `file_manager` are set in `fire.ini`).
 - **Hidden Easter Egg:** Type `tetris` (or `play tetris`) for a built-in Far-style Tetris game (0% CPU when closed or paused).
 
 ## Keybinds
@@ -63,7 +66,8 @@ Plus:
 - `F12` / `Ctrl + ,` — Open Fire Settings Dialog · `Shift + F12` — Edit `fire.ini`
 - `Ctrl + F` / `Ctrl + O` *(on `9Everything` tab)* — Cycle Everything filter / Open Everything window with current query
 - `Ctrl + H` / `Ctrl + I` — Toggle left `HOTKEYS` / right `SYSINFO` panels
-- `> <cmd>` — Run shell command · `g / gh / yt / cpp <query>` — Web search
+- `Ctrl + V` / `Shift + Insert` — Paste clipboard (replaces query; `Ctrl + Shift + V` appends)
+- `> <cmd>` — Run shell command · `g / gh / yt / cpp <query>` — Web search · `web: / ssh: / repo: / port: / svc: / tf:` — Type filters
 - `F11` — Reload config & index · `Esc` — Back / Clear / Hide
 
 ---

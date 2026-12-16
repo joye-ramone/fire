@@ -7,7 +7,7 @@ namespace farui {
 
 void draw_text_input(Canvas& cv, const Rect& area,
                      std::wstring_view query, std::wstring_view counter,
-                     std::wstring_view prompt) {
+                     std::wstring_view prompt, bool show_cursor) {
     const auto& t = cv.theme();
     float s = cv.dpi_scale();
     cv.fill_rect(area, t.input_bg);
@@ -24,7 +24,7 @@ void draw_text_input(Canvas& cv, const Rect& area,
     std::wstring disp;
     disp.reserve(query.size() + 1);
     disp.append(query);
-    disp.push_back(L'_');
+    if (show_cursor) disp.push_back(L'_');
     cv.text(inner, disp, t.input_fg, FontRole::Main, Align::Left, true);
 }
 

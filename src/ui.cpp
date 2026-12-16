@@ -25,6 +25,9 @@ constexpr UINT    kMsgIndexReady     = WM_APP + 12;
 constexpr UINT    kMsgPathReady      = WM_APP + 13;
 constexpr UINT    kMsgProcsReady     = WM_APP + 14;
 constexpr UINT    kMsgIconReady      = WM_APP + 15;
+constexpr UINT    kMsgIconsPrewarmed = WM_APP + 16;
+constexpr UINT    kMsgPortsReady     = WM_APP + 17;
+constexpr UINT    kMsgServicesReady  = WM_APP + 18;
 constexpr UINT    kTimerEverything   = 101;
 constexpr UINT    kTimerCountdown    = 102;
 constexpr UINT    kTimerPathBrowse   = 103;
@@ -54,6 +57,8 @@ const wchar_t* tab_label(ScopeFilter scope) {
         case ScopeFilter::System:   return L"System";
         case ScopeFilter::Audio:    return L"Audio";
         case ScopeFilter::Tile:     return L"Tiling";
+        case ScopeFilter::Ports:    return L"Ports";
+        case ScopeFilter::Services: return L"Services";
     }
     return L"Recent";
 }
@@ -74,6 +79,8 @@ const wchar_t* scope_title(ScopeFilter scope, bool is_shell) {
         case ScopeFilter::System:   return L" FIRE: SYSTEM ";
         case ScopeFilter::Audio:    return L" FIRE: AUDIO OUTPUTS ";
         case ScopeFilter::Tile:     return L" FIRE: WINDOW TILING ";
+        case ScopeFilter::Ports:    return L" FIRE: LISTENING PORTS ";
+        case ScopeFilter::Services: return L" FIRE: WINDOWS SERVICES ";
     }
     return L" FIRE ";
 }
@@ -111,7 +118,7 @@ std::wstring icon_key_for_item(const Item& it) {
     if (it.kind == SourceKind::Clip || it.kind == SourceKind::Calc || it.kind == SourceKind::Snippet) {
         return L"";
     }
-    if (it.kind == SourceKind::Proc) {
+    if (it.kind == SourceKind::Proc || it.kind == SourceKind::Port) {
         return it.workdir; // full exe path
     }
     if (it.target.empty()) return L"";
@@ -357,6 +364,7 @@ void LauncherWindow::rebuild_cached_tabs() {
     cached_hotkeys_.push_back({ L"w query",    L"Windows" });
     cached_hotkeys_.push_back({ L"cb query",   L"Clipboard" });
     cached_hotkeys_.push_back({ L"kill name",  L"Processes" });
+    cached_hotkeys_.push_back({ L"web:/ssh:",  L"Type filter" });
     cached_hotkeys_.push_back({ L"= expr",     L"Calculator" });
     cached_hotkeys_.push_back({ L"C:\\...",    L"Path browse" });
     cached_hotkeys_.push_back({ L"note txt",   L"Quick note" });
@@ -436,6 +444,44 @@ void LauncherWindow::start_async_procs() {
             pending_proc_items_ = std::move(built);
         }
         PostMessageW(target_hwnd, kMsgProcsReady, static_cast<WPARAM>(gen), 0);
+    }).detach();
+}
+
+void LauncherWindow::start_async_ports() {
+    uint64_t gen = ++port_gen_;
+    ports_loading_ = true;
+    AppConfig cfg_copy = config_;
+    HWND target_hwnd = hwnd();
+    auto alive = alive_;
+
+    std::thread([this, gen, cfg = std::move(cfg_copy), target_hwnd, alive]() {
+        std::vector<Item> built = enumerate_listening_ports(cfg);
+        if (!alive->load()) return;
+        {
+            std::lock_guard<std::mutex> lock(async_mtx_);
+            if (gen != port_gen_) return;
+            pending_port_items_ = std::move(built);
+        }
+        PostMessageW(target_hwnd, kMsgPortsReady, static_cast<WPARAM>(gen), 0);
+    }).detach();
+}
+
+void LauncherWindow::start_async_services() {
+    uint64_t gen = ++service_gen_;
+    services_loading_ = true;
+    AppConfig cfg_copy = config_;
+    HWND target_hwnd = hwnd();
+    auto alive = alive_;
+
+    std::thread([this, gen, cfg = std::move(cfg_copy), target_hwnd, alive]() {
+        std::vector<Item> built = enumerate_services(cfg);
+        if (!alive->load()) return;
+        {
+            std::lock_guard<std::mutex> lock(async_mtx_);
+            if (gen != service_gen_) return;
+            pending_service_items_ = std::move(built);
+        }
+        PostMessageW(target_hwnd, kMsgServicesReady, static_cast<WPARAM>(gen), 0);
     }).detach();
 }
 
@@ -569,6 +615,8 @@ void LauncherWindow::show_popup() {
     everything_total_ = 0;
     window_items_ = enumerate_open_windows(hwnd(), config_);
     proc_items_.clear();
+    port_items_.clear();
+    service_items_.clear();
     selected_ = 0;
     scroll_top_ = 0;
     rebuild_matches();
@@ -617,6 +665,53 @@ void LauncherWindow::start_async_icon(const std::wstring& path) {
             ready_icon_pixels_ = std::move(*px);
         }
         PostMessageW(target_hwnd, kMsgIconReady, static_cast<WPARAM>(gen), 0);
+    }).detach();
+}
+
+void LauncherWindow::start_prewarm_recent_icons() {
+    if (!config_.show_selected_icon || prewarm_done_) return;
+    prewarm_done_ = true;
+
+    std::vector<const Item*> recents;
+    for (const auto& it : static_items_) {
+        if (it.last_used > 0) recents.push_back(&it);
+    }
+    std::sort(recents.begin(), recents.end(), [](const Item* a, const Item* b) {
+        return a->last_used > b->last_used;
+    });
+
+    std::vector<std::wstring> keys;
+    keys.reserve(12);
+    for (const Item* it : recents) {
+        if (keys.size() >= 12) break;
+        std::wstring key = icon_key_for_item(*it);
+        if (key.empty() || icon_cache_.contains(key)) continue;
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+            keys.push_back(std::move(key));
+        }
+    }
+    if (keys.empty()) return;
+
+    HWND target_hwnd = hwnd();
+    auto alive = alive_;
+    std::thread([this, keys = std::move(keys), target_hwnd, alive]() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        std::vector<std::pair<std::wstring, farui::IconPixels>> loaded;
+        loaded.reserve(keys.size());
+        for (const auto& k : keys) {
+            if (!alive->load()) break;
+            if (auto px = extract_icon_bgra(k)) {
+                loaded.emplace_back(k, std::move(*px));
+            }
+        }
+        CoUninitialize();
+
+        if (!alive->load() || loaded.empty()) return;
+        {
+            std::lock_guard<std::mutex> lock(async_mtx_);
+            ready_prewarm_icons_ = std::move(loaded);
+        }
+        PostMessageW(target_hwnd, kMsgIconsPrewarmed, 0, 0);
     }).detach();
 }
 
@@ -734,7 +829,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
             if ((it.kind == SourceKind::Tool || it.kind == SourceKind::Repo ||
                  (it.kind == SourceKind::File && !live_path)) && !it.target.empty()) {
                 row.detail = compact_middle_path(it.target, max_path_chars);
-            } else if (it.kind == SourceKind::Proc && !it.workdir.empty()) {
+            } else if ((it.kind == SourceKind::Proc || it.kind == SourceKind::Port) && !it.workdir.empty()) {
                 row.detail = compact_middle_path(it.workdir, max_path_chars);
             }
             row.tag = item_tag(it);
@@ -770,8 +865,10 @@ farui::ViewModel LauncherWindow::build_view_model() const {
                 vm.status_text = sel->subtitle + L"   (Enter: Copy  Ctrl+Enter: Paste)";
             } else if (sel->kind == SourceKind::Repo) {
                 vm.status_text = sel->target + L"   (Enter: Explorer  Ctrl+Enter: Terminal)";
-            } else if (sel->kind == SourceKind::Proc) {
+            } else if (sel->kind == SourceKind::Proc || sel->kind == SourceKind::Port) {
                 vm.status_text = sel->workdir.empty() ? sel->target : sel->workdir;
+            } else if (sel->kind == SourceKind::Service) {
+                vm.status_text = sel->subtitle;
             } else {
                 vm.status_text = sel->target;
                 if (!sel->args.empty()) vm.status_text += L" " + sel->args;
@@ -787,8 +884,10 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         vm.hints_text = L" Enter:Open/Browse  Ctrl+Enter:Terminal  Esc:Clear ";
     } else if (scope_ == ScopeFilter::Files) {
         vm.hints_text = L" Enter:Open  Ctrl+F:Filter  Ctrl+O:Open Everything  Ctrl+K:Actions  Esc:Close ";
-    } else if (scope_ == ScopeFilter::Procs) {
-        vm.hints_text = L" Enter:Kill Process  F11:Refresh  Esc:Close ";
+    } else if (scope_ == ScopeFilter::Procs || scope_ == ScopeFilter::Ports) {
+        vm.hints_text = L" Enter:Kill Process  F11:Refresh  Esc:Back ";
+    } else if (scope_ == ScopeFilter::Services) {
+        vm.hints_text = L" Enter:Start/Stop Service  Esc:Back ";
     } else if (scope_ == ScopeFilter::Clip) {
         vm.hints_text = L" Enter:Copy  Ctrl+Enter:Paste  Esc:Close ";
     } else if (scope_ == ScopeFilter::Windows) {
@@ -955,6 +1054,7 @@ void LauncherWindow::rebuild_matches() {
         }
     }
 
+    std::optional<SourceKind> kind_filter;
     if (q.size() >= 2 && q[0] == L'$' && q[1] == L' ') {
         effective_scope = ScopeFilter::Settings;
         q = q.substr(2);
@@ -972,10 +1072,70 @@ void LauncherWindow::rebuild_matches() {
                towlower(q[2]) == L'l' && towlower(q[3]) == L'l' && q[4] == L' ') {
         effective_scope = ScopeFilter::Procs;
         q = q.substr(5);
+    } else if (size_t colon = q.find(L':'); colon >= 2 && colon <= 10) {
+        // Tag-style type filters: "web: q", "repo: q", "ssh: q", "snip: q", "menu: q", etc.
+        std::wstring pfx = q.substr(0, colon);
+        bool alpha_only = true;
+        for (auto& ch : pfx) {
+            if (!iswalpha(ch)) { alpha_only = false; break; }
+            ch = static_cast<wchar_t>(towlower(ch));
+        }
+        if (alpha_only) {
+            bool matched_pfx = true;
+            if (pfx == L"web" || pfx == L"bm" || pfx == L"bookmark" || pfx == L"bookmarks") {
+                kind_filter = SourceKind::Bookmark;
+            } else if (pfx == L"repo" || pfx == L"repos" || pfx == L"git") {
+                kind_filter = SourceKind::Repo;
+            } else if (pfx == L"ssh") {
+                kind_filter = SourceKind::Ssh;
+            } else if (pfx == L"snip" || pfx == L"snippet" || pfx == L"snippets") {
+                kind_filter = SourceKind::Snippet;
+            } else if (pfx == L"menu" || pfx == L"menus") {
+                kind_filter = SourceKind::Group;
+            } else if (pfx == L"tool" || pfx == L"tools") {
+                kind_filter = SourceKind::Tool;
+            } else if (pfx == L"app" || pfx == L"apps") {
+                kind_filter = SourceKind::App;
+            } else if (pfx == L"cmd" || pfx == L"custom") {
+                kind_filter = SourceKind::Custom;
+            } else if (pfx == L"set" || pfx == L"setting" || pfx == L"settings") {
+                kind_filter = SourceKind::Setting;
+            } else if (pfx == L"sys" || pfx == L"system") {
+                kind_filter = SourceKind::System;
+            } else if (pfx == L"win" || pfx == L"window") {
+                effective_scope = ScopeFilter::Windows;
+            } else if (pfx == L"clip") {
+                effective_scope = ScopeFilter::Clip;
+            } else if (pfx == L"proc" || pfx == L"procs") {
+                effective_scope = ScopeFilter::Procs;
+            } else if (pfx == L"port" || pfx == L"ports") {
+                effective_scope = ScopeFilter::Ports;
+            } else if (pfx == L"svc" || pfx == L"service" || pfx == L"services") {
+                effective_scope = ScopeFilter::Services;
+            } else if (pfx == L"tf" || pfx == L"transform") {
+                kind_filter = SourceKind::Snippet;
+            } else if (pfx == L"audio") {
+                effective_scope = ScopeFilter::Audio;
+                if (audio_items_.empty()) audio_items_ = enumerate_audio_outputs();
+            } else {
+                matched_pfx = false;
+            }
+            if (matched_pfx) {
+                q = q.substr(colon + 1);
+                while (!q.empty() && q[0] == L' ') q.erase(q.begin());
+                if (kind_filter.has_value()) effective_scope = ScopeFilter::All;
+            }
+        }
     }
 
     if (effective_scope == ScopeFilter::Procs && proc_items_.empty() && !procs_loading_) {
         start_async_procs();
+    }
+    if (effective_scope == ScopeFilter::Ports && port_items_.empty() && !ports_loading_) {
+        start_async_ports();
+    }
+    if (effective_scope == ScopeFilter::Services && service_items_.empty() && !services_loading_) {
+        start_async_services();
     }
 
     // Pre-split query tokens ONCE for all item loops (zero per-item wstringstream allocations)
@@ -1025,6 +1185,7 @@ void LauncherWindow::rebuild_matches() {
     }
 
     auto kind_allowed = [&](SourceKind k) {
+        if (kind_filter.has_value()) return k == *kind_filter;
         switch (effective_scope) {
             case ScopeFilter::All:
                 return k != SourceKind::File && k != SourceKind::Clip && k != SourceKind::Proc;
@@ -1039,6 +1200,8 @@ void LauncherWindow::rebuild_matches() {
             case ScopeFilter::Tile:     return k == SourceKind::System;
             case ScopeFilter::Clip:     return k == SourceKind::Clip;
             case ScopeFilter::Procs:    return k == SourceKind::Proc;
+            case ScopeFilter::Ports:    return k == SourceKind::Port;
+            case ScopeFilter::Services: return k == SourceKind::Service;
             case ScopeFilter::Files:    return k == SourceKind::File;
         }
         return true;
@@ -1088,6 +1251,24 @@ void LauncherWindow::rebuild_matches() {
         for (size_t pi = 0; pi < proc_items_.size(); ++pi) {
             if (auto m = match_item_tokens(tokens, proc_items_[pi])) {
                 if (q.empty()) m->score = 10000 - static_cast<int>(pi);
+                matches_.push_back(std::move(*m));
+            }
+        }
+    }
+
+    if (kind_allowed(SourceKind::Port)) {
+        for (size_t pi = 0; pi < port_items_.size(); ++pi) {
+            if (auto m = match_item_tokens(tokens, port_items_[pi])) {
+                if (q.empty()) m->score = 10000 - static_cast<int>(pi);
+                matches_.push_back(std::move(*m));
+            }
+        }
+    }
+
+    if (kind_allowed(SourceKind::Service)) {
+        for (size_t si = 0; si < service_items_.size(); ++si) {
+            if (auto m = match_item_tokens(tokens, service_items_[si])) {
+                if (q.empty()) m->score = 10000 - static_cast<int>(si);
                 matches_.push_back(std::move(*m));
             }
         }
@@ -1221,6 +1402,12 @@ void LauncherWindow::open_quick_actions() {
     add_act(L"Run as Administrator", L"act:admin", action_target_.target);
     add_act(L"Copy Target / Path",   L"act:copy",  action_target_.target);
     if (is_fs_path) {
+        if (!config_.editor.empty()) {
+            add_act(L"Open in Editor (" + config_.editor + L")", L"act:open_editor", action_target_.target);
+        }
+        if (!config_.file_manager.empty()) {
+            add_act(L"Open in File Manager (" + config_.file_manager + L")", L"act:open_fm", action_target_.target);
+        }
         add_act(L"Open Containing Folder", L"act:open_folder", p.parent_path().wstring());
     }
 
@@ -1317,6 +1504,29 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         close_quick_actions();
         execute_item(copy_it, false, config_.volume_step);
         hide_popup();
+    } else if (act_item.target == L"act:open_editor" && !config_.editor.empty()) {
+        std::wstring ed = config_.editor;
+        std::wstring arg = L"\"" + action_target_.target + L"\"";
+        close_quick_actions();
+        hide_popup();
+        std::thread([ed = std::move(ed), arg = std::move(arg)]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            ShellExecuteW(nullptr, L"open", ed.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
+            CoUninitialize();
+        }).detach();
+    } else if (act_item.target == L"act:open_fm" && !config_.file_manager.empty()) {
+        std::wstring fm = config_.file_manager;
+        std::error_code ec;
+        std::filesystem::path tp(action_target_.target);
+        std::wstring dir = std::filesystem::is_directory(tp, ec) ? tp.wstring() : tp.parent_path().wstring();
+        std::wstring arg = L"\"" + dir + L"\"";
+        close_quick_actions();
+        hide_popup();
+        std::thread([fm = std::move(fm), arg = std::move(arg)]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            ShellExecuteW(nullptr, L"open", fm.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
+            CoUninitialize();
+        }).detach();
     } else if (act_item.target == L"act:open_folder") {
         std::wstring sel_args = L"/select,\"" + action_target_.target + L"\"";
         close_quick_actions();
@@ -1408,6 +1618,12 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
             else if (sname == L"procs") {
                 scope_ = ScopeFilter::Procs;
                 start_async_procs();
+            } else if (sname == L"ports") {
+                scope_ = ScopeFilter::Ports;
+                start_async_ports();
+            } else if (sname == L"services") {
+                scope_ = ScopeFilter::Services;
+                start_async_services();
             } else if (sname == L"files") {
                 if (!everything_active()) { nav_stack_.pop_back(); return; }
                 scope_ = ScopeFilter::Files;
@@ -1444,8 +1660,10 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         return;
     }
 
-    // Confirm destructive actions (Restart, Shut Down, Sign Out, Empty Recycle Bin, Kill Process)
+    // Confirm destructive actions (Restart, Shut Down, Sign Out, Empty Recycle Bin, Kill Process/Port, Service)
     bool needs_confirm = (item->kind == SourceKind::Proc) ||
+                         (item->kind == SourceKind::Port) ||
+                         (item->kind == SourceKind::Service) ||
                          (item->target == L"sys:restart") ||
                          (item->target == L"sys:shutdown") ||
                          (item->target == L"sys:signout") ||
@@ -1501,6 +1719,7 @@ void LauncherWindow::execute_confirmed_item(const Item& item, bool ctrl_mod) {
                        (exec_copy.target.rfind(L"sys:", 0) == 0) ||
                        (exec_copy.kind == SourceKind::Audio) ||
                        (exec_copy.kind == SourceKind::Proc) ||
+                       (exec_copy.kind == SourceKind::Port) ||
                        (exec_copy.kind == SourceKind::Window) ||
                        (exec_copy.kind == SourceKind::Calc) ||
                        (exec_copy.kind == SourceKind::Clip) ||
@@ -1530,6 +1749,7 @@ void LauncherWindow::execute_confirmed_item(const Item& item, bool ctrl_mod) {
             break;
         case SpecialAction::RefreshProcs:
             start_async_procs();
+            if (exec_copy.kind == SourceKind::Port) start_async_ports();
             sync_view();
             break;
         case SpecialAction::OpenConfig:   open_config(); break;
@@ -1802,22 +2022,35 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 on_keydown(VK_DOWN, false, is_repeat);
             } else if (ctrl && vk == 'P') {
                 on_keydown(VK_UP, false, is_repeat);
-            } else if (ctrl && vk == 'V') {
+            } else if ((ctrl && vk == 'V') ||
+                       (vk == VK_INSERT && ((GetKeyState(VK_SHIFT) & 0x8000) != 0))) {
+                bool append = ctrl && vk == 'V' && ((GetKeyState(VK_SHIFT) & 0x8000) != 0);
                 if (OpenClipboard(hwnd())) {
+                    std::wstring pasted;
                     HANDLE h = GetClipboardData(CF_UNICODETEXT);
                     if (h) {
                         const wchar_t* txt = static_cast<const wchar_t*>(GlobalLock(h));
                         if (txt) {
-                            for (const wchar_t* p = txt; *p && *p != L'\r' && *p != L'\n'; ++p) {
-                                query_.push_back(*p);
+                            for (const wchar_t* p = txt; *p && pasted.size() < 512; ++p) {
+                                if (*p == L'\r' || *p == L'\n' || *p == L'\t') {
+                                    if (!pasted.empty() && pasted.back() != L' ') pasted.push_back(L' ');
+                                } else {
+                                    pasted.push_back(*p);
+                                }
                             }
                             GlobalUnlock(h);
                         }
                     }
                     CloseClipboard();
-                    trigger_everything_if_needed();
-                    rebuild_matches();
-                    sync_view();
+                    while (!pasted.empty() && iswspace(pasted.front())) pasted.erase(pasted.begin());
+                    while (!pasted.empty() && iswspace(pasted.back())) pasted.pop_back();
+                    if (!pasted.empty()) {
+                        if (append) query_ += pasted;
+                        else query_ = std::move(pasted);
+                        trigger_everything_if_needed();
+                        rebuild_matches();
+                        sync_view();
+                    }
                 }
             }
             return;
@@ -1852,6 +2085,7 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             history_.apply_to_items(fresh);
             for (auto& it : fresh) it.rating_bonus = compute_rating_bonus(config_, it);
             static_items_ = std::move(fresh);
+            start_prewarm_recent_icons();
             if (is_visible()) {
                 rebuild_matches();
                 sync_view();
@@ -1869,6 +2103,40 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             }
             procs_loading_ = false;
             proc_items_ = std::move(fresh);
+            if (is_visible()) {
+                rebuild_matches();
+                sync_view();
+            }
+            out = 0;
+            return true;
+        }
+
+        case kMsgPortsReady: {
+            std::vector<Item> fresh;
+            {
+                std::lock_guard<std::mutex> lock(async_mtx_);
+                if (static_cast<uint64_t>(wp) != port_gen_) { out = 0; return true; }
+                fresh = std::move(pending_port_items_);
+            }
+            ports_loading_ = false;
+            port_items_ = std::move(fresh);
+            if (is_visible()) {
+                rebuild_matches();
+                sync_view();
+            }
+            out = 0;
+            return true;
+        }
+
+        case kMsgServicesReady: {
+            std::vector<Item> fresh;
+            {
+                std::lock_guard<std::mutex> lock(async_mtx_);
+                if (static_cast<uint64_t>(wp) != service_gen_) { out = 0; return true; }
+                fresh = std::move(pending_service_items_);
+            }
+            services_loading_ = false;
+            service_items_ = std::move(fresh);
             if (is_visible()) {
                 rebuild_matches();
                 sync_view();
@@ -1902,12 +2170,38 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
                 p = std::move(ready_icon_path_);
                 px = std::move(ready_icon_pixels_);
             }
-            if (icon_cache_.size() >= 48) icon_cache_.clear();
+            if (icon_cache_.size() >= 256) icon_cache_.clear();
             uint64_t id = ++next_icon_id_;
             auto [it, _] = icon_cache_.insert_or_assign(p, CachedIcon{id, std::move(px)});
             if (is_visible() && !matches_.empty() && selected_ >= 0 &&
                 selected_ < static_cast<int>(matches_.size()) && matches_[selected_].item) {
                 if (icon_key_for_item(*matches_[selected_].item) == p) {
+                    current_icon_ptr_ = &it->second.pixels;
+                    current_icon_id_ = it->second.id;
+                    sync_view();
+                }
+            }
+            out = 0;
+            return true;
+        }
+
+        case kMsgIconsPrewarmed: {
+            std::vector<std::pair<std::wstring, farui::IconPixels>> loaded;
+            {
+                std::lock_guard<std::mutex> lock(async_mtx_);
+                loaded = std::move(ready_prewarm_icons_);
+            }
+            for (auto& [k, px] : loaded) {
+                if (icon_cache_.size() >= 256) break;
+                if (!icon_cache_.contains(k)) {
+                    icon_cache_.emplace(std::move(k), CachedIcon{++next_icon_id_, std::move(px)});
+                }
+            }
+            if (is_visible() && !current_icon_ptr_ && !matches_.empty() &&
+                selected_ >= 0 && selected_ < static_cast<int>(matches_.size()) &&
+                matches_[selected_].item) {
+                auto it = icon_cache_.find(icon_key_for_item(*matches_[selected_].item));
+                if (it != icon_cache_.end()) {
                     current_icon_ptr_ = &it->second.pixels;
                     current_icon_id_ = it->second.id;
                     sync_view();

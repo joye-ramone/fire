@@ -31,6 +31,8 @@ enum class ScopeFilter {
     System,   // Drill-down only ("System & Audio »")
     Audio,    // Drill-down only ("Audio Output Devices »")
     Tile,     // Drill-down only ("Window Tiling »")
+    Ports,    // Drill-down / "port:" ("Listening Ports »")
+    Services, // Drill-down / "svc:" ("Windows Services »")
 };
 
 class LauncherWindow {
@@ -60,8 +62,11 @@ private:
     void trigger_everything_if_needed();
     void start_async_index();
     void start_async_procs();
+    void start_async_ports();
+    void start_async_services();
     void start_async_path(const std::wstring& path_q);
     void start_async_icon(const std::wstring& path);
+    void start_prewarm_recent_icons();
     void refresh_sysinfo();
     void capture_clipboard_text();
     void open_quick_actions();
@@ -92,6 +97,8 @@ private:
     std::vector<Item>        window_items_;
     std::vector<Item>        clip_items_;
     std::vector<Item>        proc_items_;
+    std::vector<Item>        port_items_;
+    std::vector<Item>        service_items_;
     std::vector<Item>        audio_items_;
     std::vector<Item>        path_items_;
     std::vector<Item>        everything_items_;
@@ -149,12 +156,18 @@ private:
     std::mutex        async_mtx_;
     uint64_t          index_gen_ = 0;
     uint64_t          proc_gen_ = 0;
+    uint64_t          port_gen_ = 0;
+    uint64_t          service_gen_ = 0;
     uint64_t          path_gen_ = 0;
     bool              indexing_ = false;
     bool              procs_loading_ = false;
+    bool              ports_loading_ = false;
+    bool              services_loading_ = false;
     std::wstring      last_path_query_;
     std::vector<Item> pending_static_items_;
     std::vector<Item> pending_proc_items_;
+    std::vector<Item> pending_port_items_;
+    std::vector<Item> pending_service_items_;
     std::vector<Item> pending_path_items_;
 
     // Right-side SysInfo + async 32x32 selected-item icon cache
@@ -170,6 +183,8 @@ private:
     std::wstring                   pending_icon_path_;
     std::wstring                   ready_icon_path_;
     farui::IconPixels              ready_icon_pixels_;
+    std::vector<std::pair<std::wstring, farui::IconPixels>> ready_prewarm_icons_;
+    bool                           prewarm_done_ = false;
     const farui::IconPixels*       current_icon_ptr_ = nullptr;
     uint64_t                       current_icon_id_ = 0;
 

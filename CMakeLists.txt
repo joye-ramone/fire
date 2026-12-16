@@ -50,6 +50,9 @@ target_link_libraries(fire PRIVATE
     powrprof
     psapi
     advapi32
+    iphlpapi
+    ws2_32
+    bcrypt
 )
 
 set_target_properties(fire PROPERTIES

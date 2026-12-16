@@ -36,6 +36,12 @@ std::vector<Item> enumerate_open_windows(HWND self_hwnd, const AppConfig& config
 // Enumerates running processes sorted by memory usage (descending).
 std::vector<Item> enumerate_processes(const AppConfig& config);
 
+// Enumerates listening TCP ports (IPv4 + IPv6) with owning process & PID.
+std::vector<Item> enumerate_listening_ports(const AppConfig& config);
+
+// Enumerates Windows Win32 services (Running first, then Stopped).
+std::vector<Item> enumerate_services(const AppConfig& config);
+
 // Enumerates active audio output devices (speakers, headphones, monitors).
 std::vector<Item> enumerate_audio_outputs();
 

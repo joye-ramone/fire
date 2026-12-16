@@ -19,4 +19,8 @@ std::optional<std::wstring> eval_math(const std::wstring& expr, bool explicit_pr
 // Percent-encodes a query string for web search URLs.
 std::wstring url_encode_utf8(const std::wstring& text);
 
+// Applies a clipboard text transform ("tf:upper", "tf:lower", "tf:strip", "tf:json_pretty",
+// "tf:json_min", "tf:b64_enc", "tf:b64_dec", "tf:url_enc", "tf:url_dec", "tf:sha256").
+std::optional<std::wstring> apply_text_transform(const std::wstring& op, const std::wstring& input);
+
 } // namespace fire

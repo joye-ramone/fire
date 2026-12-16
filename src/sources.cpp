@@ -1,6 +1,9 @@
 #include "sources.h"
 #include "config.h"
 
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include <dwmapi.h>
 #include <mmdeviceapi.h>
 #include <propsys.h>
@@ -212,23 +215,30 @@ void add_system_actions(std::vector<Item>& out, const AppConfig& config) {
     }
 }
 
-void scan_tool_folder(const std::wstring& folder_path,
+void scan_tool_folder(const FolderRule& rule,
                       std::vector<Item>& out,
                       const AppConfig& config) {
     std::error_code ec;
-    fs::path root(folder_path);
+    fs::path root(rule.path);
     if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) return;
 
     auto opts = fs::directory_options::skip_permission_denied;
     for (auto it = fs::recursive_directory_iterator(root, opts, ec);
          !ec && it != fs::recursive_directory_iterator();
          it.increment(ec)) {
+        if (rule.max_depth >= 0 && it.depth() >= rule.max_depth) {
+            it.disable_recursion_pending();
+        }
         if (!it->is_regular_file(ec)) continue;
 
         const fs::path p = it->path();
         std::wstring ext = to_lower_str(p.extension().wstring());
-        if (ext != L".exe" && ext != L".bat" && ext != L".cmd" &&
-            ext != L".ps1" && ext != L".lnk" && ext != L".py" && ext != L".ahk") {
+        if (!rule.extensions.empty()) {
+            if (std::find(rule.extensions.begin(), rule.extensions.end(), ext) == rule.extensions.end()) {
+                continue;
+            }
+        } else if (ext != L".exe" && ext != L".bat" && ext != L".cmd" &&
+                   ext != L".ps1" && ext != L".lnk" && ext != L".py" && ext != L".ahk") {
             continue;
         }
 
@@ -519,9 +529,19 @@ void add_snippets_and_generators(std::vector<Item>& out, const AppConfig& config
         const wchar_t* kw;
     };
     static constexpr GenDef kGens[] = {
-        { L"Generate UUID / GUID",        L"gen:uuid",      L"guid uuid random id copy" },
-        { L"Copy Timestamp (ISO-8601)",   L"gen:iso",       L"date time now utc copy" },
-        { L"Copy Timestamp (Unix Epoch)", L"gen:unix",      L"epoch seconds time now copy" },
+        { L"Generate UUID / GUID",        L"gen:uuid",       L"guid uuid random id copy" },
+        { L"Copy Timestamp (ISO-8601)",   L"gen:iso",        L"date time now utc copy" },
+        { L"Copy Timestamp (Unix Epoch)", L"gen:unix",       L"epoch seconds time now copy" },
+        { L"Clip: Pretty-Print JSON",     L"tf:json_pretty", L"transform format json beautify indent clip" },
+        { L"Clip: Minify JSON",           L"tf:json_min",    L"transform compact json minify clip" },
+        { L"Clip: Base64 Encode",         L"tf:b64_enc",     L"transform base64 encode b64 clip" },
+        { L"Clip: Base64 Decode",         L"tf:b64_dec",     L"transform base64 decode b64 clip" },
+        { L"Clip: URL Encode",            L"tf:url_enc",     L"transform url percent encode clip" },
+        { L"Clip: URL Decode",            L"tf:url_dec",     L"transform url percent decode clip" },
+        { L"Clip: UPPERCASE",             L"tf:upper",       L"transform upper uppercase caps clip" },
+        { L"Clip: lowercase",             L"tf:lower",       L"transform lower lowercase clip" },
+        { L"Clip: Strip Newlines",        L"tf:strip",       L"transform strip newlines whitespace single line clip" },
+        { L"Clip: SHA-256 Hash",          L"tf:sha256",      L"transform hash sha256 checksum digest clip" },
     };
     for (const auto& g : kGens) {
         Item item;
@@ -805,6 +825,10 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     }
     if (config.enable_processes) {
         add_group(L"Process List", L"fire:scope:procs", L"kill task process pid ram");
+        add_group(L"Listening Ports", L"fire:scope:ports", L"tcp port netstat listen kill server localhost");
+    }
+    if (config.enable_system) {
+        add_group(L"Windows Services", L"fire:scope:services", L"svc service daemon start stop restart");
     }
     if (config.enable_everything && is_everything_available()) {
         add_group(L"Everything Search", L"fire:scope:files", L"everything search disk files folders");
@@ -820,8 +844,8 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     add_snippets_and_generators(items, config);
 
     // 2. Custom tool folders ([folders]), Repos ([repos]), SSH, Quick Folders
-    for (const auto& dir : config.tool_folders) {
-        scan_tool_folder(dir, items, config);
+    for (const auto& rule : config.folder_rules) {
+        scan_tool_folder(rule, items, config);
     }
     scan_repo_folders(items, config);
     scan_ssh_config(items, config);
@@ -926,6 +950,136 @@ std::vector<Item> enumerate_processes(const AppConfig& config) {
             out.push_back(std::move(item));
         }
     }
+    return out;
+}
+
+std::vector<Item> enumerate_listening_ports(const AppConfig& config) {
+    std::vector<Item> out;
+    struct PortEntry {
+        uint16_t port = 0;
+        DWORD    pid = 0;
+        bool     ipv6 = false;
+    };
+    std::vector<PortEntry> entries;
+    std::unordered_set<uint64_t> seen;
+
+    auto collect_table = [&](ULONG family) {
+        DWORD sz = 0;
+        if (GetExtendedTcpTable(nullptr, &sz, TRUE, family, TCP_TABLE_OWNER_PID_LISTENER, 0) != ERROR_INSUFFICIENT_BUFFER || sz == 0) {
+            return;
+        }
+        std::vector<uint8_t> buf(sz);
+        if (GetExtendedTcpTable(buf.data(), &sz, TRUE, family, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) {
+            return;
+        }
+        if (family == AF_INET) {
+            const auto* tbl = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+            for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
+                const auto& r = tbl->table[i];
+                uint16_t port = ntohs(static_cast<u_short>(r.dwLocalPort));
+                uint64_t key = (static_cast<uint64_t>(port) << 32) | r.dwOwningPid;
+                if (seen.insert(key).second) entries.push_back({ port, r.dwOwningPid, false });
+            }
+        } else {
+            const auto* tbl = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(buf.data());
+            for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
+                const auto& r = tbl->table[i];
+                uint16_t port = ntohs(static_cast<u_short>(r.dwLocalPort));
+                uint64_t key = (static_cast<uint64_t>(port) << 32) | r.dwOwningPid;
+                if (seen.insert(key).second) entries.push_back({ port, r.dwOwningPid, true });
+            }
+        }
+    };
+
+    collect_table(AF_INET);
+    collect_table(AF_INET6);
+
+    std::sort(entries.begin(), entries.end(), [](const PortEntry& a, const PortEntry& b) {
+        if (a.port != b.port) return a.port < b.port;
+        return a.pid < b.pid;
+    });
+
+    out.reserve(entries.size());
+    for (const auto& e : entries) {
+        std::wstring exe_path;
+        std::wstring exe_name = (e.pid == 4) ? L"System" : (L"PID " + std::to_wstring(e.pid));
+        if (e.pid != 0 && e.pid != 4) {
+            HANDLE hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.pid);
+            if (hproc) {
+                wchar_t pbuf[MAX_PATH * 2]{};
+                DWORD plen = static_cast<DWORD>(std::size(pbuf));
+                if (QueryFullProcessImageNameW(hproc, 0, pbuf, &plen) && plen > 0) {
+                    exe_path.assign(pbuf, plen);
+                    exe_name = fs::path(exe_path).filename().wstring();
+                }
+                CloseHandle(hproc);
+            }
+        }
+
+        Item item;
+        item.title = L":" + std::to_wstring(e.port) + L"  " + exe_name + L"  [PID " + std::to_wstring(e.pid) + L"]";
+        item.target = L"Kill PID " + std::to_wstring(e.pid) + L" on :" + std::to_wstring(e.port) + L" (" + exe_name + L")";
+        item.workdir = exe_path;
+        item.subtitle = exe_path.empty() ? item.target : exe_path;
+        item.keywords = L"port tcp listen " + std::to_wstring(e.port) + L" " + exe_name;
+        item.kind = SourceKind::Port;
+        item.pid = e.pid;
+        if (!is_excluded(config, item)) {
+            out.push_back(std::move(item));
+        }
+    }
+    return out;
+}
+
+std::vector<Item> enumerate_services(const AppConfig& config) {
+    std::vector<Item> out;
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE);
+    if (!scm) return out;
+
+    DWORD bytes_needed = 0, svc_count = 0, resume = 0;
+    EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL,
+                          nullptr, 0, &bytes_needed, &svc_count, &resume, nullptr);
+    if (bytes_needed > 0) {
+        std::vector<uint8_t> buf(bytes_needed);
+        resume = 0;
+        if (EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL,
+                                  buf.data(), bytes_needed, &bytes_needed, &svc_count, &resume, nullptr)) {
+            const auto* svcs = reinterpret_cast<const ENUM_SERVICE_STATUS_PROCESSW*>(buf.data());
+            struct SvcRow {
+                std::wstring name;
+                std::wstring display;
+                bool         running = false;
+            };
+            std::vector<SvcRow> rows;
+            rows.reserve(svc_count);
+            for (DWORD i = 0; i < svc_count; ++i) {
+                bool run = (svcs[i].ServiceStatusProcess.dwCurrentState == SERVICE_RUNNING);
+                rows.push_back({
+                    svcs[i].lpServiceName ? svcs[i].lpServiceName : L"",
+                    svcs[i].lpDisplayName ? svcs[i].lpDisplayName : L"",
+                    run
+                });
+            }
+            std::sort(rows.begin(), rows.end(), [](const SvcRow& a, const SvcRow& b) {
+                if (a.running != b.running) return a.running > b.running;
+                return to_lower_str(a.display) < to_lower_str(b.display);
+            });
+
+            out.reserve(rows.size());
+            for (const auto& r : rows) {
+                Item item;
+                item.title = (r.running ? L"[Running] " : L"[Stopped] ") + r.display + L" (" + r.name + L")";
+                item.target = (r.running ? L"svc:stop:" : L"svc:start:") + r.name;
+                item.subtitle = r.running ? (L"Stop service: " + r.name) : (L"Start service: " + r.name);
+                item.keywords = L"svc service daemon " + r.name + L" " + r.display + (r.running ? L" running stop" : L" stopped start");
+                item.kind = SourceKind::Service;
+                if (!is_excluded(config, item)) {
+                    out.push_back(std::move(item));
+                }
+            }
+        }
+    }
+    CloseServiceHandle(scm);
     return out;
 }
 

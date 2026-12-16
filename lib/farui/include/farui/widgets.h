@@ -46,7 +46,8 @@ struct TableRow {
 
 void draw_text_input(Canvas& cv, const Rect& area,
                      std::wstring_view query, std::wstring_view counter = {},
-                     std::wstring_view prompt = L">");
+                     std::wstring_view prompt = L">",
+                     bool show_cursor = true);
 
 // Draws numbered Far-style tabs and returns clickable hitboxes for each tab.
 std::vector<Rect> draw_tab_bar(Canvas& cv, const Rect& area,

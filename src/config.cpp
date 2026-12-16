@@ -206,7 +206,37 @@ AppConfig load_config(const std::wstring& path) {
         }
 
         if (section == L"folders") {
-            cfg.tool_folders.push_back(t);
+            // Supports: C:\tools   OR   C:\tools | *.exe;*.bat;*.ps1 | depth=2
+            FolderRule rule;
+            std::wstringstream fs_ss(t);
+            std::wstring seg;
+            int part_idx = 0;
+            while (std::getline(fs_ss, seg, L'|')) {
+                seg = trim(seg);
+                if (part_idx == 0) {
+                    rule.path = seg;
+                } else if (!seg.empty()) {
+                    std::wstring lseg = to_lower(seg);
+                    if (lseg.rfind(L"depth=", 0) == 0) {
+                        try { rule.max_depth = std::clamp(std::stoi(lseg.substr(6)), 0, 16); } catch (...) {}
+                    } else {
+                        std::wstringstream es(lseg);
+                        std::wstring tok;
+                        while (std::getline(es, tok, L';')) {
+                            tok = trim(tok);
+                            if (tok.empty()) continue;
+                            if (tok.size() >= 2 && tok[0] == L'*' && tok[1] == L'.') tok = tok.substr(1);
+                            else if (tok[0] != L'.') tok.insert(tok.begin(), L'.');
+                            rule.extensions.push_back(std::move(tok));
+                        }
+                    }
+                }
+                ++part_idx;
+            }
+            if (!rule.path.empty()) {
+                cfg.tool_folders.push_back(rule.path);
+                cfg.folder_rules.push_back(std::move(rule));
+            }
             continue;
         }
 
@@ -231,6 +261,10 @@ AppConfig load_config(const std::wstring& path) {
                 try { cfg.max_visible = std::clamp(std::stoi(val), 5, 30); } catch (...) {}
             } else if (lk == L"hotkey") {
                 parse_hotkey(val, cfg.hotkey_mods, cfg.hotkey_vk);
+            } else if (lk == L"editor") {
+                cfg.editor = val;
+            } else if (lk == L"file_manager") {
+                cfg.file_manager = val;
             } else if (lk == L"enable_apps") {
                 cfg.enable_apps = parse_bool(val, cfg.enable_apps);
             } else if (lk == L"enable_uwp") {

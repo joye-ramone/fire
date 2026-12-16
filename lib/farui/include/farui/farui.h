@@ -100,6 +100,7 @@ private:
     int               hovered_row_ = -1;
     int               hovered_tab_ = -1;
     bool              hovered_close_ = false;
+    bool              cursor_on_ = true;
 };
 
 } // namespace farui

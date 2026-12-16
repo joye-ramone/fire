@@ -1,6 +1,8 @@
 #include "calc.h"
 #include "config.h"
 
+#include <windows.h>
+#include <bcrypt.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -95,6 +97,20 @@ private:
             return v;
         }
 
+        // Binary literal: 0b...
+        if (pos_ + 2 <= s_.size() && s_[pos_] == L'0' && (s_[pos_ + 1] == L'b' || s_[pos_ + 1] == L'B')) {
+            pos_ += 2;
+            size_t start = pos_;
+            uint64_t acc = 0;
+            while (pos_ < s_.size() && (s_[pos_] == L'0' || s_[pos_] == L'1')) {
+                acc = (acc << 1) + static_cast<uint64_t>(s_[pos_] - L'0');
+                ++pos_;
+            }
+            if (pos_ == start) { err_ = true; return 0.0; }
+            used_op_ = true;
+            return static_cast<double>(acc);
+        }
+
         // Hex literal: 0x...
         if (pos_ + 2 <= s_.size() && s_[pos_] == L'0' && (s_[pos_ + 1] == L'x' || s_[pos_ + 1] == L'X')) {
             pos_ += 2;
@@ -174,6 +190,125 @@ std::wstring format_number(double v) {
     return buf;
 }
 
+std::optional<CalcResult> eval_unit_conversion(const std::wstring& raw) {
+    // Parse: "<number>[ ]<from> (to|in|->) <to>"
+    size_t i = 0;
+    while (i < raw.size() && iswspace(raw[i])) ++i;
+    size_t num_start = i;
+    if (i < raw.size() && (raw[i] == L'+' || raw[i] == L'-')) ++i;
+    bool has_digit = false;
+    bool has_dot = false;
+    while (i < raw.size() && (iswdigit(raw[i]) || (!has_dot && raw[i] == L'.'))) {
+        if (raw[i] == L'.') has_dot = true;
+        else has_digit = true;
+        ++i;
+    }
+    if (!has_digit) return std::nullopt;
+
+    double val = 0.0;
+    try { val = std::stod(raw.substr(num_start, i - num_start)); } catch (...) { return std::nullopt; }
+
+    auto read_tok = [&](std::wstring& out) {
+        out.clear();
+        while (i < raw.size() && iswspace(raw[i])) ++i;
+        while (i < raw.size() && !iswspace(raw[i])) {
+            out.push_back(static_cast<wchar_t>(towlower(raw[i++])));
+        }
+        return !out.empty();
+    };
+
+    std::wstring u_from, sep, u_to, extra;
+    if (!read_tok(u_from) || !read_tok(sep) || !read_tok(u_to)) return std::nullopt;
+    if (read_tok(extra)) return std::nullopt;
+    if (sep != L"to" && sep != L"in" && sep != L"->") return std::nullopt;
+
+    // Temperature special-case (non-linear)
+    auto norm_temp = [](const std::wstring& u) -> wchar_t {
+        if (u == L"c" || u == L"celsius") return L'c';
+        if (u == L"f" || u == L"fahrenheit") return L'f';
+        if (u == L"k" || u == L"kelvin") return L'k';
+        return 0;
+    };
+    wchar_t tf = norm_temp(u_from), tt = norm_temp(u_to);
+    if (tf && tt) {
+        double c = (tf == L'c') ? val : (tf == L'f' ? (val - 32.0) * 5.0 / 9.0 : (val - 273.15));
+        double out = (tt == L'c') ? c : (tt == L'f' ? (c * 9.0 / 5.0 + 32.0) : (c + 273.15));
+        std::wstring s = format_number(out);
+        std::wstring unit_lbl = (tt == L'c') ? L"°C" : (tt == L'f' ? L"°F" : L"K");
+        return CalcResult{ s + L" " + unit_lbl, format_number(val) + L" " + u_from + L" -> " + u_to };
+    }
+
+    enum class Cat { None, Data, Length, Mass, Time, Speed };
+    struct UnitDef { const wchar_t* name; Cat cat; double factor; const wchar_t* disp; };
+    static constexpr UnitDef kUnits[] = {
+        // Data (base = byte, binary IEC for KB/MB/GB/TB)
+        { L"bit",  Cat::Data, 0.125,                       L"bit" },
+        { L"kbit", Cat::Data, 125.0,                       L"kbit" },
+        { L"mbit", Cat::Data, 125000.0,                    L"Mbit" },
+        { L"gbit", Cat::Data, 125000000.0,                 L"Gbit" },
+        { L"b",    Cat::Data, 1.0,                         L"B" },
+        { L"byte", Cat::Data, 1.0,                         L"B" },
+        { L"kb",   Cat::Data, 1024.0,                      L"KB" },
+        { L"kib",  Cat::Data, 1024.0,                      L"KiB" },
+        { L"mb",   Cat::Data, 1024.0 * 1024.0,             L"MB" },
+        { L"mib",  Cat::Data, 1024.0 * 1024.0,             L"MiB" },
+        { L"gb",   Cat::Data, 1024.0 * 1024.0 * 1024.0,    L"GB" },
+        { L"gib",  Cat::Data, 1024.0 * 1024.0 * 1024.0,    L"GiB" },
+        { L"tb",   Cat::Data, 1099511627776.0,             L"TB" },
+        { L"tib",  Cat::Data, 1099511627776.0,             L"TiB" },
+        { L"pb",   Cat::Data, 1125899906842624.0,          L"PB" },
+        // Length (base = meter)
+        { L"mm",   Cat::Length, 0.001,                     L"mm" },
+        { L"cm",   Cat::Length, 0.01,                      L"cm" },
+        { L"m",    Cat::Length, 1.0,                       L"m" },
+        { L"km",   Cat::Length, 1000.0,                    L"km" },
+        { L"in",   Cat::Length, 0.0254,                    L"in" },
+        { L"ft",   Cat::Length, 0.3048,                    L"ft" },
+        { L"yd",   Cat::Length, 0.9144,                    L"yd" },
+        { L"mi",   Cat::Length, 1609.344,                  L"mi" },
+        // Mass (base = gram)
+        { L"mg",   Cat::Mass, 0.001,                       L"mg" },
+        { L"g",    Cat::Mass, 1.0,                         L"g" },
+        { L"kg",   Cat::Mass, 1000.0,                      L"kg" },
+        { L"t",    Cat::Mass, 1000000.0,                   L"t" },
+        { L"oz",   Cat::Mass, 28.349523125,                L"oz" },
+        { L"lb",   Cat::Mass, 453.59237,                   L"lb" },
+        { L"lbs",  Cat::Mass, 453.59237,                   L"lb" },
+        // Time (base = second)
+        { L"ms",   Cat::Time, 0.001,                       L"ms" },
+        { L"s",    Cat::Time, 1.0,                         L"s" },
+        { L"sec",  Cat::Time, 1.0,                         L"s" },
+        { L"min",  Cat::Time, 60.0,                        L"min" },
+        { L"h",    Cat::Time, 3600.0,                      L"h" },
+        { L"hr",   Cat::Time, 3600.0,                      L"h" },
+        { L"d",    Cat::Time, 86400.0,                     L"d" },
+        { L"day",  Cat::Time, 86400.0,                     L"d" },
+        { L"wk",   Cat::Time, 604800.0,                    L"wk" },
+        { L"week", Cat::Time, 604800.0,                    L"wk" },
+        // Speed (base = m/s)
+        { L"m/s",  Cat::Speed, 1.0,                        L"m/s" },
+        { L"km/h", Cat::Speed, 1.0 / 3.6,                  L"km/h" },
+        { L"kmh",  Cat::Speed, 1.0 / 3.6,                  L"km/h" },
+        { L"kph",  Cat::Speed, 1.0 / 3.6,                  L"km/h" },
+        { L"mph",  Cat::Speed, 0.44704,                    L"mph" },
+        { L"kn",   Cat::Speed, 0.5144444444,               L"kn" },
+        { L"kt",   Cat::Speed, 0.5144444444,               L"kn" },
+    };
+
+    const UnitDef* uf = nullptr;
+    const UnitDef* ut = nullptr;
+    for (const auto& u : kUnits) {
+        if (!uf && u_from == u.name) uf = &u;
+        if (!ut && u_to == u.name)   ut = &u;
+    }
+    if (!uf || !ut || uf->cat != ut->cat) return std::nullopt;
+
+    double converted = (val * uf->factor) / ut->factor;
+    if (!std::isfinite(converted)) return std::nullopt;
+    std::wstring val_str = format_number(converted);
+    return CalcResult{ val_str + L" " + ut->disp, format_number(val) + L" " + uf->disp + L" -> " + ut->disp };
+}
+
 } // namespace
 
 std::optional<CalcResult> eval_math_ex(const std::wstring& expr, bool explicit_prefix) {
@@ -195,6 +330,11 @@ std::optional<CalcResult> eval_math_ex(const std::wstring& expr, bool explicit_p
                 }
             } catch (...) {}
         }
+    }
+
+    // Check for unit / data-size conversion (e.g. "100 km to mi", "4096 mb to gb", "72 f to c")
+    if (auto ures = eval_unit_conversion(expr)) {
+        return ures;
     }
 
     Parser p(expr);
@@ -252,6 +392,170 @@ std::wstring url_encode_utf8(const std::wstring& text) {
         }
     }
     return out;
+}
+
+std::optional<std::wstring> apply_text_transform(const std::wstring& op, const std::wstring& input) {
+    if (input.empty()) return std::nullopt;
+
+    if (op == L"tf:upper") {
+        std::wstring r = input;
+        for (auto& c : r) c = static_cast<wchar_t>(towupper(c));
+        return r;
+    }
+    if (op == L"tf:lower") {
+        std::wstring r = input;
+        for (auto& c : r) c = static_cast<wchar_t>(towlower(c));
+        return r;
+    }
+    if (op == L"tf:strip") {
+        std::wstring r;
+        r.reserve(input.size());
+        bool prev_ws = true;
+        for (wchar_t c : input) {
+            if (iswspace(c)) {
+                if (!prev_ws) { r.push_back(L' '); prev_ws = true; }
+            } else {
+                r.push_back(c);
+                prev_ws = false;
+            }
+        }
+        if (!r.empty() && r.back() == L' ') r.pop_back();
+        return r;
+    }
+    if (op == L"tf:url_enc") {
+        return url_encode_utf8(input);
+    }
+    if (op == L"tf:url_dec") {
+        std::string s = wide_to_utf8(input);
+        std::string out;
+        out.reserve(s.size());
+        auto hexv = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        for (size_t i = 0; i < s.size(); ++i) {
+            if (s[i] == '%' && i + 2 < s.size()) {
+                int h1 = hexv(s[i + 1]), h2 = hexv(s[i + 2]);
+                if (h1 >= 0 && h2 >= 0) {
+                    out.push_back(static_cast<char>((h1 << 4) | h2));
+                    i += 2;
+                    continue;
+                }
+            } else if (s[i] == '+') {
+                out.push_back(' ');
+                continue;
+            }
+            out.push_back(s[i]);
+        }
+        return utf8_to_wide(out);
+    }
+    if (op == L"tf:b64_enc") {
+        static constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string s = wide_to_utf8(input);
+        std::string out;
+        out.reserve(((s.size() + 2) / 3) * 4);
+        for (size_t i = 0; i < s.size(); i += 3) {
+            uint32_t v = static_cast<unsigned char>(s[i]) << 16;
+            if (i + 1 < s.size()) v |= static_cast<unsigned char>(s[i + 1]) << 8;
+            if (i + 2 < s.size()) v |= static_cast<unsigned char>(s[i + 2]);
+            out.push_back(kB64[(v >> 18) & 0x3F]);
+            out.push_back(kB64[(v >> 12) & 0x3F]);
+            out.push_back((i + 1 < s.size()) ? kB64[(v >> 6) & 0x3F] : '=');
+            out.push_back((i + 2 < s.size()) ? kB64[v & 0x3F] : '=');
+        }
+        return utf8_to_wide(out);
+    }
+    if (op == L"tf:b64_dec") {
+        std::string s = wide_to_utf8(input);
+        std::string out;
+        out.reserve((s.size() * 3) / 4);
+        int val = 0, valb = -8;
+        for (unsigned char c : s) {
+            if (c == '=' || std::isspace(c)) continue;
+            int d = -1;
+            if (c >= 'A' && c <= 'Z') d = c - 'A';
+            else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+            else if (c >= '0' && c <= '9') d = c - '0' + 52;
+            else if (c == '+' || c == '-') d = 62;
+            else if (c == '/' || c == '_') d = 63;
+            else return std::nullopt;
+            val = (val << 6) + d;
+            valb += 6;
+            if (valb >= 0) {
+                out.push_back(static_cast<char>((val >> valb) & 0xFF));
+                valb -= 8;
+            }
+        }
+        return utf8_to_wide(out);
+    }
+    if (op == L"tf:json_pretty" || op == L"tf:json_min") {
+        bool pretty = (op == L"tf:json_pretty");
+        std::wstring out;
+        out.reserve(input.size() * (pretty ? 2 : 1));
+        bool in_str = false, esc = false;
+        int indent = 0;
+        auto push_nl = [&]() {
+            out += L"\r\n";
+            for (int k = 0; k < indent; ++k) out += L"  ";
+        };
+        for (wchar_t c : input) {
+            if (in_str) {
+                out.push_back(c);
+                if (esc) esc = false;
+                else if (c == L'\\') esc = true;
+                else if (c == L'"') in_str = false;
+            } else {
+                if (iswspace(c)) continue;
+                if (c == L'"') { in_str = true; out.push_back(c); }
+                else if (c == L'{' || c == L'[') {
+                    out.push_back(c);
+                    if (pretty) { ++indent; push_nl(); }
+                } else if (c == L'}' || c == L']') {
+                    if (pretty) { indent = std::max(0, indent - 1); push_nl(); }
+                    out.push_back(c);
+                } else if (c == L',') {
+                    out.push_back(c);
+                    if (pretty) push_nl();
+                } else if (c == L':') {
+                    out.push_back(c);
+                    if (pretty) out.push_back(L' ');
+                } else {
+                    out.push_back(c);
+                }
+            }
+        }
+        return out;
+    }
+    if (op == L"tf:sha256") {
+        std::string utf8 = wide_to_utf8(input);
+        BCRYPT_ALG_HANDLE alg = nullptr;
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        std::optional<std::wstring> res;
+        if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0) {
+            if (BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) == 0) {
+                if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(utf8.data()),
+                                   static_cast<ULONG>(utf8.size()), 0) == 0) {
+                    uint8_t digest[32]{};
+                    if (BCryptFinishHash(hash, digest, sizeof(digest), 0) == 0) {
+                        static constexpr wchar_t kHex[] = L"0123456789abcdef";
+                        std::wstring hex;
+                        hex.reserve(64);
+                        for (uint8_t b : digest) {
+                            hex.push_back(kHex[(b >> 4) & 0xF]);
+                            hex.push_back(kHex[b & 0xF]);
+                        }
+                        res = std::move(hex);
+                    }
+                }
+                BCryptDestroyHash(hash);
+            }
+            BCryptCloseAlgorithmProvider(alg, 0);
+        }
+        return res;
+    }
+    return std::nullopt;
 }
 
 } // namespace fire

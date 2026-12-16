@@ -5,6 +5,15 @@
 
 namespace farui {
 
+namespace {
+constexpr UINT kTimerCursorBlink = 0xFA01;
+UINT get_blink_ms() {
+    UINT ms = GetCaretBlinkTime();
+    if (ms == 0 || ms == INFINITE) return 530;
+    return std::clamp(ms, 300u, 800u);
+}
+} // namespace
+
 bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar_t* title, Callbacks cb) {
     cb_ = std::move(cb);
 
@@ -16,6 +25,12 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     ev.on_focus_lost = [this]() { if (cb_.on_focus_lost) cb_.on_focus_lost(); };
     ev.on_destroy = []() { PostQuitMessage(0); };
     ev.on_message = [this](UINT m, WPARAM w, LPARAM l, LRESULT& out) {
+        if (m == WM_TIMER && w == kTimerCursorBlink) {
+            cursor_on_ = !cursor_on_;
+            if (main_win_.is_visible()) main_win_.invalidate();
+            out = 0;
+            return true;
+        }
         return cb_.on_message ? cb_.on_message(m, w, l, out) : false;
     };
 
@@ -148,9 +163,11 @@ void PopupWindow::show_centered(const ViewModel& vm) {
     hovered_row_ = -1;
     hovered_tab_ = -1;
     hovered_close_ = false;
+    cursor_on_ = true;
     int w = 0, h = 0;
     compute_metrics(w, h);
     main_win_.show_centered(w, h, 0.16f);
+    if (main_win_.hwnd()) SetTimer(main_win_.hwnd(), kTimerCursorBlink, get_blink_ms(), nullptr);
     update_help_panel();
     update_info_panel();
     help_win_.invalidate();
@@ -158,18 +175,24 @@ void PopupWindow::show_centered(const ViewModel& vm) {
 }
 
 void PopupWindow::hide() {
+    if (main_win_.hwnd()) KillTimer(main_win_.hwnd(), kTimerCursorBlink);
     help_win_.hide();
     info_win_.hide();
     main_win_.hide();
 }
 
 void PopupWindow::update_view(const ViewModel& vm) {
+    bool query_changed = (vm.query != vm_.query);
     bool help_changed = (vm.show_hotkeys != vm_.show_hotkeys) ||
                         (vm.hotkeys.size() != vm_.hotkeys.size()) ||
                         (vm.hotkeys_title != vm_.hotkeys_title);
     bool info_changed = (vm.show_sysinfo != vm_.show_sysinfo) ||
                         (vm.sysinfo_rows.size() != vm_.sysinfo_rows.size());
     vm_ = vm;
+    if (query_changed && is_visible() && main_win_.hwnd()) {
+        cursor_on_ = true;
+        SetTimer(main_win_.hwnd(), kTimerCursorBlink, get_blink_ms(), nullptr);
+    }
     update_main_size();
     if (help_changed || (vm_.show_hotkeys && !help_win_.is_visible())) {
         update_help_panel();
@@ -276,7 +299,7 @@ void PopupWindow::paint_main(Canvas& cv, const Rect& bounds) {
 
     // 1. Input bar
     Rect input_rc = body.split_top(input_h, 4.0f * s);
-    draw_text_input(cv, input_rc, vm_.query, vm_.counter);
+    draw_text_input(cv, input_rc, vm_.query, vm_.counter, L">", cursor_on_);
     cv.hline(box.b2, bounds.right() - box.b2, input_rc.bottom() + 2.0f * s, theme_.border);
 
     // 2. Tab strip or submenu breadcrumb
