@@ -96,6 +96,7 @@ void PopupWindow::show_centered(const ViewModel& vm) {
     vm_ = vm;
     hovered_row_ = -1;
     hovered_tab_ = -1;
+    hovered_close_ = false;
     last_mouse_pt_ = {-1, -1};
     tracking_mouse_ = false;
 
@@ -353,6 +354,31 @@ void PopupWindow::render() {
             float ty = std::round(border_mid - box_h * 0.5f);
             rt_->FillRectangle(D2D1::RectF(tx - 4.0f * s, 0.0f, tx + tm.width + 4.0f * s, b2 + 2.0f), brush_bg_.Get());
             rt_->DrawTextLayout(D2D1::Point2F(tx, ty), title_layout.Get(), brush_title_.Get());
+        }
+    }
+
+    // --- Top-right Far-style [×] close button on the double-line border ---
+    close_rect_ = D2D1::RectF(0, 0, 0, 0);
+    if (font_small_) {
+        static constexpr wchar_t kCloseLbl[] = L" [\u00D7] ";
+        float box_h = std::round((theme_.font_size + 4.0f) * s);
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> cl;
+        dwrite_factory_->CreateTextLayout(
+            kCloseLbl, static_cast<UINT32>(wcslen(kCloseLbl)),
+            font_small_.Get(), w, box_h, cl.GetAddressOf());
+        if (cl) {
+            DWRITE_TEXT_METRICS cm{};
+            cl->GetMetrics(&cm);
+            float cx = std::round(w - b2 - cm.width - 10.0f * s);
+            float cy = std::round(border_mid - box_h * 0.5f);
+            close_rect_ = D2D1::RectF(cx - 2.0f * s, 0.0f, cx + cm.width + 2.0f * s, b2 + 6.0f * s);
+            rt_->FillRectangle(D2D1::RectF(cx - 2.0f * s, 0.0f, cx + cm.width + 2.0f * s, b2 + 2.0f), brush_bg_.Get());
+            if (hovered_close_) {
+                rt_->FillRectangle(D2D1::RectF(cx + 2.0f * s, cy + 1.0f * s, cx + cm.width - 2.0f * s, cy + box_h - 1.0f * s),
+                                   brush_sel_bg_.Get());
+            }
+            rt_->DrawTextLayout(D2D1::Point2F(cx, cy), cl.Get(),
+                                hovered_close_ ? brush_match_.Get() : brush_border_.Get());
         }
     }
 
@@ -770,8 +796,11 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 tracking_mouse_ = true;
             }
 
+            bool new_close = (x >= close_rect_.left && x <= close_rect_.right &&
+                              y >= close_rect_.top && y <= close_rect_.bottom);
+
             int new_tab = -1;
-            if (vm_.breadcrumb.empty()) {
+            if (!new_close && vm_.breadcrumb.empty()) {
                 for (size_t ti = 0; ti < tab_rects_.size(); ++ti) {
                     const auto& r = tab_rects_[ti];
                     if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
@@ -785,16 +814,17 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             float b1 = std::round((theme_.font_size * 0.65f) * dpi_scale_) + 0.5f;
             float b2 = b1 + std::round(3.0f * dpi_scale_);
             float list_top = b2 + 8.0f * dpi_scale_ + input_h_ + 4.0f * dpi_scale_ + tab_h_ + 6.0f * dpi_scale_;
-            if (new_tab < 0 && y >= list_top) {
+            if (!new_close && new_tab < 0 && y >= list_top) {
                 int row = static_cast<int>((y - list_top) / row_h_);
                 if (row >= 0 && row < static_cast<int>(vm_.visible_rows.size())) {
                     new_row = row;
                 }
             }
 
-            SetCursor(LoadCursorW(nullptr, (new_tab >= 0 || new_row >= 0) ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr, (new_close || new_tab >= 0 || new_row >= 0) ? IDC_HAND : IDC_ARROW));
 
-            bool changed = (new_tab != hovered_tab_ || new_row != hovered_row_);
+            bool changed = (new_close != hovered_close_ || new_tab != hovered_tab_ || new_row != hovered_row_);
+            hovered_close_ = new_close;
             hovered_tab_ = new_tab;
             hovered_row_ = new_row;
 
@@ -808,7 +838,8 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_MOUSELEAVE:
             tracking_mouse_ = false;
-            if (hovered_row_ != -1 || hovered_tab_ != -1) {
+            if (hovered_close_ || hovered_row_ != -1 || hovered_tab_ != -1) {
+                hovered_close_ = false;
                 hovered_row_ = -1;
                 hovered_tab_ = -1;
                 invalidate();
@@ -820,6 +851,12 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             bool is_right = (msg == WM_RBUTTONDOWN);
             int x = GET_X_LPARAM(lp);
             int y = GET_Y_LPARAM(lp);
+            if (!is_right && x >= close_rect_.left && x <= close_rect_.right &&
+                y >= close_rect_.top && y <= close_rect_.bottom) {
+                if (cb_.on_close) cb_.on_close();
+                else hide();
+                return 0;
+            }
             if (!is_right && vm_.breadcrumb.empty()) {
                 for (size_t ti = 0; ti < tab_rects_.size(); ++ti) {
                     const auto& r = tab_rects_[ti];

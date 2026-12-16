@@ -156,6 +156,7 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
         else if (delta > 0) on_keydown(VK_UP, false, true);
     };
     cb.on_focus_lost = [this]() { hide_popup(); };
+    cb.on_close = [this]() { hide_popup(); };
     cb.on_message = [this](UINT msg, WPARAM wp, LPARAM lp, LRESULT& out) {
         return on_window_message(msg, wp, lp, out);
     };

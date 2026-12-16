@@ -73,6 +73,7 @@ struct Callbacks {
     std::function<void(int)>                            on_row_hover; // (row_in_view)
     std::function<void(int)>                            on_wheel;
     std::function<void()>                               on_focus_lost;
+    std::function<void()>                               on_close;
     std::function<bool(UINT, WPARAM, LPARAM, LRESULT&)> on_message;
 };
 
@@ -161,8 +162,10 @@ private:
     float tab_h_ = 24.0f;
     float status_h_ = 24.0f;
     std::vector<D2D1_RECT_F> tab_rects_;
+    D2D1_RECT_F close_rect_{};
     int   hovered_row_ = -1;
     int   hovered_tab_ = -1;
+    bool  hovered_close_ = false;
     POINT last_mouse_pt_{-1, -1};
     bool  tracking_mouse_ = false;
 };
