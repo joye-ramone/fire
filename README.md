@@ -2,6 +2,17 @@
 
 An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and styled after **Far Manager**, built on Win32 + Direct2D / DirectWrite with zero external dependencies (~460 KB static `.exe`, ~5–15 MB RAM).
 
+## Screenshots
+
+### Main Window + Left Hotkeys Panel (`1Recent` default tab)
+![Fire Main and Hotkeys](docs/fire-main.png)
+
+### Windows Settings & Embedded Far-Style Scrollbar (`F6`)
+![Fire Settings](docs/fire-settings.png)
+
+### Quick Actions (`Ctrl+K` or right-click)
+![Fire Quick Actions](docs/fire-actions.png)
+
 ## Architecture
 
 - **`lib/farui/`** — Standalone reusable Far Manager–style Win32 + Direct2D/DirectWrite UI library (`farui::PopupWindow`, `farui::Theme`, `farui::ViewModel`): double-line box frame, top title & bottom hint cutouts, F1–F10 tab strip, yellow fuzzy-match highlighting, embedded `▲ ░ █ ▼` border scrollbar, status bar, Per-Monitor HiDPI, and sharp Windows 11 corners.
