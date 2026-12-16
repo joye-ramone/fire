@@ -5,6 +5,9 @@
 #include "sources.h"
 #include "types.h"
 #include <windows.h>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -48,6 +51,9 @@ private:
 
     void rebuild_matches();
     void trigger_everything_if_needed();
+    void start_async_index();
+    void start_async_procs();
+    void start_async_path(const std::wstring& path_q);
     void capture_clipboard_text();
     void open_quick_actions();
     void close_quick_actions();
@@ -107,6 +113,19 @@ private:
     std::vector<Item> action_items_;
     int               selected_ = 0;
     int               scroll_top_ = 0;
+
+    // Async I/O worker state (never blocks UI thread on slow disks/network drives)
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+    std::mutex        async_mtx_;
+    uint64_t          index_gen_ = 0;
+    uint64_t          proc_gen_ = 0;
+    uint64_t          path_gen_ = 0;
+    bool              indexing_ = false;
+    bool              procs_loading_ = false;
+    std::wstring      last_path_query_;
+    std::vector<Item> pending_static_items_;
+    std::vector<Item> pending_proc_items_;
+    std::vector<Item> pending_path_items_;
 };
 
 } // namespace fire

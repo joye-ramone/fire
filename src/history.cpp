@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace fire {
 
@@ -67,17 +68,26 @@ void HistoryStore::load(const std::wstring& path) {
     }
 }
 
+static void write_file_async(std::wstring path, std::string data) {
+    if (path.empty()) return;
+    std::thread([p = std::move(path), d = std::move(data)]() {
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        if (f.is_open()) {
+            f.write(d.data(), static_cast<std::streamsize>(d.size()));
+        }
+    }).detach();
+}
+
 void HistoryStore::save() const {
     if (path_.empty()) return;
-    std::ofstream f(path_, std::ios::binary | std::ios::trunc);
-    if (!f.is_open()) return;
-
+    std::string buf;
+    buf.reserve(entries_.size() * 64);
     for (const auto& [key, e] : entries_) {
         std::wstring line = std::to_wstring(e.count) + L"\t" +
                             std::to_wstring(e.last_used) + L"\t" + key + L"\n";
-        std::string utf8 = wide_to_utf8(line);
-        f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+        buf += wide_to_utf8(line);
     }
+    write_file_async(path_, std::move(buf));
 }
 
 void HistoryStore::record_launch(const std::wstring& key) {
@@ -207,13 +217,13 @@ std::vector<Item> load_clipboard_history(const std::wstring& path) {
 
 void save_clipboard_history(const std::wstring& path, const std::vector<Item>& clips) {
     if (path.empty()) return;
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f.is_open()) return;
+    std::string buf;
+    buf.reserve(clips.size() * 128);
     for (const auto& c : clips) {
         if (c.target.empty()) continue;
-        std::string utf8 = wide_to_utf8(escape_clip(c.target) + L"\n");
-        f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+        buf += wide_to_utf8(escape_clip(c.target) + L"\n");
     }
+    write_file_async(path, std::move(buf));
 }
 
 } // namespace fire

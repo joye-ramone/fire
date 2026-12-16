@@ -1006,7 +1006,7 @@ bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_
         reinterpret_cast<WPARAM>(reply_hwnd),
         reinterpret_cast<LPARAM>(&cds),
         SMTO_ABORTIFHUNG | SMTO_NORMAL,
-        150,
+        50,
         &result);
     return ok != 0;
 }

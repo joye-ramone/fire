@@ -5,11 +5,13 @@
 #include "launcher.h"
 #include "sources.h"
 
+#include <objbase.h>
 #include <shellapi.h>
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
 #include <filesystem>
+#include <thread>
 
 namespace fire {
 
@@ -19,8 +21,12 @@ constexpr wchar_t kWndClassName[]    = L"FireLauncherWindowClass";
 constexpr int     kHotkeyId          = 1;
 constexpr UINT    kMsgTray           = WM_APP + 10;
 constexpr UINT    kMsgShowPopup      = WM_APP + 11;
+constexpr UINT    kMsgIndexReady     = WM_APP + 12;
+constexpr UINT    kMsgPathReady      = WM_APP + 13;
+constexpr UINT    kMsgProcsReady     = WM_APP + 14;
 constexpr UINT    kTimerEverything   = 101;
 constexpr UINT    kTimerCountdown    = 102;
+constexpr UINT    kTimerPathBrowse   = 103;
 constexpr int     kScopeCount        = 10;
 
 constexpr UINT kCmdTrayOpen      = 2001;
@@ -113,6 +119,7 @@ farui::Theme to_farui_theme(const AppConfig& cfg) {
 } // namespace
 
 LauncherWindow::~LauncherWindow() {
+    alive_->store(false);
     if (hwnd()) RemoveClipboardFormatListener(hwnd());
     unregister_global_hotkey();
     remove_tray_icon();
@@ -127,7 +134,7 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
     cb.on_tab_click = [this](int ti) {
         active_menu_idx_ = -1;
         scope_ = static_cast<ScopeFilter>(ti);
-        if (scope_ == ScopeFilter::Procs) proc_items_ = enumerate_processes(config_);
+        if (scope_ == ScopeFilter::Procs) start_async_procs();
         selected_ = 0;
         scroll_top_ = 0;
         rebuild_matches();
@@ -207,18 +214,80 @@ void LauncherWindow::reload_all() {
     config_ = load_config(config_path_);
     history_.load(get_history_path());
     clip_items_ = load_clipboard_history(get_clipboard_history_path());
-    static_items_ = build_static_index(config_);
-    history_.apply_to_items(static_items_);
-    for (auto& it : static_items_) {
-        it.rating_bonus = compute_rating_bonus(config_, it);
-    }
     folder_watcher_.reset(config_.tool_folders);
     everything_items_.clear();
     register_global_hotkey();
 
     win_.configure(to_farui_theme(config_), config_.width, config_.max_visible);
+
+    // Seed immediate in-memory custom items so Fire is usable at 0ms while disk/UWP index runs in background
+    if (static_items_.empty()) {
+        static_items_ = config_.custom_items;
+        history_.apply_to_items(static_items_);
+        for (auto& it : static_items_) it.rating_bonus = compute_rating_bonus(config_, it);
+    }
+    start_async_index();
     rebuild_matches();
     if (is_visible()) sync_view();
+}
+
+void LauncherWindow::start_async_index() {
+    uint64_t gen = ++index_gen_;
+    indexing_ = true;
+    AppConfig cfg_copy = config_;
+    HWND target_hwnd = hwnd();
+    auto alive = alive_;
+
+    std::thread([this, gen, cfg = std::move(cfg_copy), target_hwnd, alive]() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        std::vector<Item> built = build_static_index(cfg);
+        CoUninitialize();
+
+        if (!alive->load()) return;
+        {
+            std::lock_guard<std::mutex> lock(async_mtx_);
+            if (gen != index_gen_) return;
+            pending_static_items_ = std::move(built);
+        }
+        PostMessageW(target_hwnd, kMsgIndexReady, static_cast<WPARAM>(gen), 0);
+    }).detach();
+}
+
+void LauncherWindow::start_async_procs() {
+    uint64_t gen = ++proc_gen_;
+    procs_loading_ = true;
+    AppConfig cfg_copy = config_;
+    HWND target_hwnd = hwnd();
+    auto alive = alive_;
+
+    std::thread([this, gen, cfg = std::move(cfg_copy), target_hwnd, alive]() {
+        std::vector<Item> built = enumerate_processes(cfg);
+        if (!alive->load()) return;
+        {
+            std::lock_guard<std::mutex> lock(async_mtx_);
+            if (gen != proc_gen_) return;
+            pending_proc_items_ = std::move(built);
+        }
+        PostMessageW(target_hwnd, kMsgProcsReady, static_cast<WPARAM>(gen), 0);
+    }).detach();
+}
+
+void LauncherWindow::start_async_path(const std::wstring& path_q) {
+    uint64_t gen = ++path_gen_;
+    AppConfig cfg_copy = config_;
+    HWND target_hwnd = hwnd();
+    auto alive = alive_;
+
+    std::thread([this, gen, q = path_q, cfg = std::move(cfg_copy), target_hwnd, alive]() {
+        std::vector<Item> built = browse_filesystem_path(q, cfg);
+        if (!alive->load()) return;
+        {
+            std::lock_guard<std::mutex> lock(async_mtx_);
+            if (gen != path_gen_) return;
+            pending_path_items_ = std::move(built);
+        }
+        PostMessageW(target_hwnd, kMsgPathReady, static_cast<WPARAM>(gen), 0);
+    }).detach();
 }
 
 void LauncherWindow::open_config() {
@@ -288,11 +357,7 @@ void LauncherWindow::show_tray_menu() {
 
 void LauncherWindow::show_popup() {
     if (folder_watcher_.poll_changed()) {
-        static_items_ = build_static_index(config_);
-        history_.apply_to_items(static_items_);
-        for (auto& it : static_items_) {
-            it.rating_bonus = compute_rating_bonus(config_, it);
-        }
+        start_async_index(); // non-blocking background refresh
     }
     last_status_item_ = nullptr;
 
@@ -312,6 +377,7 @@ void LauncherWindow::show_popup() {
 
 void LauncherWindow::hide_popup() {
     KillTimer(hwnd(), kTimerEverything);
+    KillTimer(hwnd(), kTimerPathBrowse);
     win_.hide();
 }
 
@@ -349,6 +415,8 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         vm.title = L" FIRE: ACTIONS ";
     } else if (active_menu_idx_ >= 0 && active_menu_idx_ < static_cast<int>(config_.custom_menus.size())) {
         vm.title = L" FIRE: " + config_.custom_menus[active_menu_idx_].name + L" ";
+    } else if (indexing_) {
+        vm.title = vm.title.substr(0, vm.title.size() - 1) + L" [INDEXING...] ";
     } else if (timer_end_sec_ > 0) {
         int64_t rem = std::max<int64_t>(0, timer_end_sec_ - now_epoch_sec());
         wchar_t tbuf[32]{};
@@ -452,9 +520,12 @@ void LauncherWindow::rebuild_matches() {
     ScopeFilter effective_scope = scope_;
     std::wstring q = query_;
 
-    // Live filesystem path browser (e.g. "C:\Windows\sy")
+    // Live filesystem path browser (e.g. "C:\Windows\sy") — non-blocking background scan
     if (is_live_path_query(q)) {
-        path_items_ = browse_filesystem_path(q, config_);
+        if (q != last_path_query_) {
+            last_path_query_ = q;
+            SetTimer(hwnd(), kTimerPathBrowse, 40, nullptr);
+        }
         for (const auto& item : path_items_) {
             matches_.push_back(MatchResult{&item, 500, {}});
         }
@@ -463,6 +534,9 @@ void LauncherWindow::rebuild_matches() {
         }
         scroll_top_ = 0;
         return;
+    } else {
+        last_path_query_.clear();
+        KillTimer(hwnd(), kTimerPathBrowse);
     }
 
     // Quick Capture Note ("note <text>" or "note")
@@ -566,8 +640,8 @@ void LauncherWindow::rebuild_matches() {
         q = q.substr(5);
     }
 
-    if (effective_scope == ScopeFilter::Procs && proc_items_.empty()) {
-        proc_items_ = enumerate_processes(config_);
+    if (effective_scope == ScopeFilter::Procs && proc_items_.empty() && !procs_loading_) {
+        start_async_procs();
     }
 
     // Pre-split query tokens ONCE for all item loops (zero per-item wstringstream allocations)
@@ -927,7 +1001,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
             else if (sname == L"clip")     scope_ = ScopeFilter::Clip;
             else if (sname == L"procs") {
                 scope_ = ScopeFilter::Procs;
-                proc_items_ = enumerate_processes(config_);
+                start_async_procs();
             } else if (sname == L"files")  scope_ = ScopeFilter::Files;
             query_.clear();
             selected_ = 0;
@@ -991,8 +1065,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
             sync_view();
             break;
         case SpecialAction::RefreshProcs:
-            proc_items_ = enumerate_processes(config_);
-            rebuild_matches();
+            start_async_procs();
             sync_view();
             break;
         case SpecialAction::OpenConfig:   open_config(); break;
@@ -1134,7 +1207,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
             int cur = static_cast<int>(scope_);
             int next = shift ? ((cur - 1 + kScopeCount) % kScopeCount) : ((cur + 1) % kScopeCount);
             scope_ = static_cast<ScopeFilter>(next);
-            if (scope_ == ScopeFilter::Procs) proc_items_ = enumerate_processes(config_);
+            if (scope_ == ScopeFilter::Procs) start_async_procs();
             selected_ = 0;
             scroll_top_ = 0;
             rebuild_matches();
@@ -1150,7 +1223,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 active_menu_idx_ = -1;
                 action_mode_ = false;
                 scope_ = static_cast<ScopeFilter>(idx);
-                if (scope_ == ScopeFilter::Procs) proc_items_ = enumerate_processes(config_);
+                if (scope_ == ScopeFilter::Procs) start_async_procs();
                 selected_ = 0;
                 scroll_top_ = 0;
                 rebuild_matches();
@@ -1241,6 +1314,58 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             out = 0;
             return true;
 
+        case kMsgIndexReady: {
+            std::vector<Item> fresh;
+            {
+                std::lock_guard<std::mutex> lock(async_mtx_);
+                if (static_cast<uint64_t>(wp) != index_gen_) { out = 0; return true; }
+                fresh = std::move(pending_static_items_);
+            }
+            indexing_ = false;
+            history_.apply_to_items(fresh);
+            for (auto& it : fresh) it.rating_bonus = compute_rating_bonus(config_, it);
+            static_items_ = std::move(fresh);
+            if (is_visible()) {
+                rebuild_matches();
+                sync_view();
+            }
+            out = 0;
+            return true;
+        }
+
+        case kMsgProcsReady: {
+            std::vector<Item> fresh;
+            {
+                std::lock_guard<std::mutex> lock(async_mtx_);
+                if (static_cast<uint64_t>(wp) != proc_gen_) { out = 0; return true; }
+                fresh = std::move(pending_proc_items_);
+            }
+            procs_loading_ = false;
+            proc_items_ = std::move(fresh);
+            if (is_visible()) {
+                rebuild_matches();
+                sync_view();
+            }
+            out = 0;
+            return true;
+        }
+
+        case kMsgPathReady: {
+            std::vector<Item> fresh;
+            {
+                std::lock_guard<std::mutex> lock(async_mtx_);
+                if (static_cast<uint64_t>(wp) != path_gen_) { out = 0; return true; }
+                fresh = std::move(pending_path_items_);
+            }
+            path_items_ = std::move(fresh);
+            if (is_visible() && is_live_path_query(query_)) {
+                rebuild_matches();
+                sync_view();
+            }
+            out = 0;
+            return true;
+        }
+
         case kMsgTray:
             if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_LBUTTONDBLCLK) toggle_popup();
             else if (LOWORD(lp) == WM_RBUTTONUP) show_tray_menu();
@@ -1255,6 +1380,14 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
                     q = q.substr(2);
                 }
                 if (!q.empty()) query_everything_async(hwnd(), q, config_.everything_max);
+                out = 0;
+                return true;
+            }
+            if (wp == kTimerPathBrowse) {
+                KillTimer(hwnd(), kTimerPathBrowse);
+                if (is_live_path_query(query_)) {
+                    start_async_path(query_);
+                }
                 out = 0;
                 return true;
             }
