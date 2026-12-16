@@ -55,6 +55,67 @@ static std::optional<FuzzyScore> fuzzy_match_single(std::wstring_view token, std
     return FuzzyScore{score, std::move(indices)};
 }
 
+// Fast stack-allocated Damerau-Levenshtein distance (returns > max_dist early).
+static int damerau_dist_le1(std::wstring_view a, std::wstring_view b) {
+    const size_t n = a.size();
+    const size_t m = b.size();
+    if (n == 0 || m == 0 || n > 32 || m > 32) return 2;
+    if ((n > m ? n - m : m - n) > 1) return 2;
+
+    int d[33][33];
+    for (size_t i = 0; i <= n; ++i) d[i][0] = static_cast<int>(i);
+    for (size_t j = 0; j <= m; ++j) d[0][j] = static_cast<int>(j);
+
+    for (size_t i = 1; i <= n; ++i) {
+        wchar_t ca = static_cast<wchar_t>(towlower(a[i - 1]));
+        int row_min = 99;
+        for (size_t j = 1; j <= m; ++j) {
+            wchar_t cb = static_cast<wchar_t>(towlower(b[j - 1]));
+            int cost = (ca == cb) ? 0 : 1;
+            int v = std::min({ d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost });
+            if (i > 1 && j > 1 &&
+                ca == static_cast<wchar_t>(towlower(b[j - 2])) &&
+                static_cast<wchar_t>(towlower(a[i - 2])) == cb) {
+                v = std::min(v, d[i - 2][j - 2] + 1); // adjacent transposition
+            }
+            d[i][j] = v;
+            if (v < row_min) row_min = v;
+        }
+        if (row_min > 1) return 2; // early exit
+    }
+    return d[n][m];
+}
+
+// 1-typo fallback against words (or word prefixes) in `text` for tokens >= 4 chars.
+static std::optional<FuzzyScore> typo_match_single(std::wstring_view token, std::wstring_view text) {
+    if (token.size() < 4 || token.size() > 32) return std::nullopt;
+
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && !iswalnum(text[i])) ++i;
+        size_t start = i;
+        while (i < text.size() && iswalnum(text[i])) ++i;
+        size_t wlen = i - start;
+        if (wlen < 3) continue;
+
+        std::wstring_view word = text.substr(start, wlen);
+        // Check full word OR prefix of same length (e.g. "terim" -> "terminal")
+        bool hit = (damerau_dist_le1(token, word) <= 1);
+        if (!hit && wlen > token.size()) {
+            hit = (damerau_dist_le1(token, word.substr(0, token.size())) <= 1);
+        }
+        if (hit) {
+            std::vector<int> idx;
+            size_t hl = std::min(wlen, token.size());
+            idx.reserve(hl);
+            for (size_t k = 0; k < hl; ++k) idx.push_back(static_cast<int>(start + k));
+            int sc = 10 - static_cast<int>(text.size()) / 4;
+            return FuzzyScore{sc, std::move(idx)};
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<std::wstring_view> split_query_tokens(std::wstring_view query) {
     std::vector<std::wstring_view> tokens;
     size_t i = 0;
@@ -110,6 +171,12 @@ std::optional<MatchResult> match_item_tokens(std::span<const std::wstring_view> 
             total_score += km->score;
         } else if (auto sm = !item.subtitle.empty() ? fuzzy_match_single(tok, item.subtitle) : std::nullopt) {
             total_score += sm->score - 20;
+        } else if (auto tm = typo_match_single(tok, item.title)) {
+            any_title = true;
+            total_score += tm->score + 35; // ranks cleanly below exact/subsequence hits
+            title_indices.insert(title_indices.end(), tm->indices.begin(), tm->indices.end());
+        } else if (auto tkm = !item.keywords.empty() ? typo_match_single(tok, item.keywords) : std::nullopt) {
+            total_score += tkm->score - 35;
         } else {
             return std::nullopt;
         }
