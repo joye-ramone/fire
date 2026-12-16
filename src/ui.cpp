@@ -453,7 +453,7 @@ void LauncherWindow::sync_view() {
         current_icon_ptr_ = nullptr;
         current_icon_id_ = 0;
         pending_icon_path_.clear();
-        if (config_.show_sysinfo && config_.show_selected_icon && sel && !sel->target.empty() &&
+        if (config_.show_selected_icon && sel && !sel->target.empty() &&
             (sel->kind == SourceKind::App || sel->kind == SourceKind::Tool ||
              sel->kind == SourceKind::File || sel->kind == SourceKind::Repo ||
              sel->kind == SourceKind::Custom)) {

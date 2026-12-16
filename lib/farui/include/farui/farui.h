@@ -173,7 +173,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_key_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_desc_;
 
-    // Right-side SysInfo window brushes & cached icon bitmap
+    // Right-side SysInfo window brushes
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_bg_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_border_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_title_;
@@ -181,8 +181,10 @@ private:
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_val_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_bar_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_dim_;
-    Microsoft::WRL::ComPtr<ID2D1Bitmap>           info_icon_bmp_;
-    uint64_t                                      info_icon_bmp_id_ = 0;
+
+    // Main window cached 32x32 selected-item icon bitmap
+    Microsoft::WRL::ComPtr<ID2D1Bitmap>           status_icon_bmp_;
+    uint64_t                                      status_icon_bmp_id_ = 0;
 
     // Cached layout metrics
     float dpi_scale_ = 1.0f;

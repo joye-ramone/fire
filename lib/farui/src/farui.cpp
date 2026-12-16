@@ -178,9 +178,7 @@ void PopupWindow::update_view(const ViewModel& vm) {
                         (vm.hotkeys.size() != vm_.hotkeys.size()) ||
                         (vm.hotkeys_title != vm_.hotkeys_title);
     bool info_changed = (vm.show_sysinfo != vm_.show_sysinfo) ||
-                        (vm.sysinfo_rows.size() != vm_.sysinfo_rows.size()) ||
-                        (vm.preview_title != vm_.preview_title) ||
-                        (vm.preview_icon_id != vm_.preview_icon_id);
+                        (vm.sysinfo_rows.size() != vm_.sysinfo_rows.size());
     vm_ = vm;
     update_size();
     if (help_changed || (vm_.show_hotkeys && !help_visible_)) {
@@ -221,10 +219,9 @@ void PopupWindow::update_info_window() {
     for (const auto& r : vm_.sysinfo_rows) {
         rows_h += irow_h + (r.bar_pct >= 0.0f ? bar_extra : 0.0f);
     }
-    float preview_h = vm_.preview_title.empty() ? 0.0f : std::round(64.0f * s);
 
     int new_w = static_cast<int>(std::round(280.0f * s));
-    int new_h = static_cast<int>(std::round((b2 + 8.0f * s) * 2.0f + rows_h + preview_h));
+    int new_h = static_cast<int>(std::round((b2 + 8.0f * s) * 2.0f + rows_h));
 
     RECT main_rc{};
     GetWindowRect(hwnd_, &main_rc);
@@ -306,7 +303,7 @@ void PopupWindow::update_size() {
     row_h_ = std::round((theme_.font_size + 9.0f) * s);
     input_h_ = std::round((theme_.font_size + 16.0f) * s);
     tab_h_ = std::round((theme_.font_size + 6.0f) * s);
-    status_h_ = std::round((theme_.font_size + 6.0f) * s);
+    status_h_ = std::max(std::round(38.0f * s), std::round((theme_.font_size + 3.0f) * 2.0f * s));
 
     int rows = std::max(1, std::min(static_cast<int>(vm_.visible_rows.size()), max_visible_));
 
@@ -392,8 +389,8 @@ bool PopupWindow::init_d2d() {
 }
 
 void PopupWindow::release_d2d() {
-    info_icon_bmp_.Reset();
-    info_icon_bmp_id_ = 0;
+    status_icon_bmp_.Reset();
+    status_icon_bmp_id_ = 0;
     ibrush_dim_.Reset();
     ibrush_bar_.Reset();
     ibrush_val_.Reset();
@@ -694,18 +691,68 @@ void PopupWindow::render() {
         rt_->FillRectangle(D2D1::RectF(sb_l, thumb_y, sb_r, thumb_y + thumb_h), brush_border_.Get());
     }
 
-    if (font_small_ && !vm_.status_text.empty()) {
-        float st_top = status_sep_y + 2.0f * s;
-        float st_w = std::max(40.0f, content_r - content_l);
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> st_layout;
-        dwrite_factory_->CreateTextLayout(
-            vm_.status_text.c_str(), static_cast<UINT32>(vm_.status_text.size()),
-            font_small_.Get(), st_w, status_h_, st_layout.GetAddressOf());
-        if (st_layout) {
-            DWRITE_TRIMMING trim{};
-            trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
-            st_layout->SetTrimming(&trim, ellipsis_small_.Get());
-            rt_->DrawTextLayout(D2D1::Point2F(content_l, st_top), st_layout.Get(), brush_dim_fg_.Get());
+    // --- Status bar with reserved 32x32 icon slot + 2-line selected-item details ---
+    if (vm_.preview_icon_id != status_icon_bmp_id_) {
+        status_icon_bmp_.Reset();
+        status_icon_bmp_id_ = vm_.preview_icon_id;
+        if (vm_.preview_icon && vm_.preview_icon->width > 0 && vm_.preview_icon->height > 0 &&
+            vm_.preview_icon->bgra.size() == static_cast<size_t>(vm_.preview_icon->width * vm_.preview_icon->height * 4)) {
+            D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            rt_->CreateBitmap(
+                D2D1::SizeU(static_cast<UINT32>(vm_.preview_icon->width), static_cast<UINT32>(vm_.preview_icon->height)),
+                vm_.preview_icon->bgra.data(),
+                static_cast<UINT32>(vm_.preview_icon->width * 4),
+                bp,
+                status_icon_bmp_.GetAddressOf());
+        }
+    }
+
+    if (font_small_) {
+        float st_top = status_sep_y + 3.0f * s;
+        float icon_sz = std::round(32.0f * s);
+        float icon_y = std::round(st_top + (status_h_ - icon_sz) * 0.5f);
+        D2D1_RECT_F icon_rc = D2D1::RectF(content_l, icon_y, content_l + icon_sz, icon_y + icon_sz);
+
+        // Always reserve the 32x32 icon slot so text never jumps when async icon finishes loading
+        if (status_icon_bmp_) {
+            rt_->DrawBitmap(status_icon_bmp_.Get(), icon_rc);
+        } else {
+            rt_->DrawRectangle(D2D1::RectF(icon_rc.left + 0.5f, icon_rc.top + 0.5f,
+                                           icon_rc.right - 0.5f, icon_rc.bottom - 0.5f),
+                               brush_dim_fg_.Get(), 1.0f);
+        }
+
+        float text_l = content_l + icon_sz + 10.0f * s;
+        float st_w = std::max(40.0f, content_r - text_l);
+        float line_h = std::round(status_h_ * 0.5f);
+        DWRITE_TRIMMING trim{};
+        trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
+
+        // Line 1: Selected item title + tag
+        if (!vm_.preview_title.empty()) {
+            std::wstring hdr = vm_.preview_title;
+            if (!vm_.preview_sub.empty()) hdr += L"   " + vm_.preview_sub;
+            Microsoft::WRL::ComPtr<IDWriteTextLayout> l1;
+            dwrite_factory_->CreateTextLayout(
+                hdr.c_str(), static_cast<UINT32>(hdr.size()),
+                font_small_.Get(), st_w, line_h, l1.GetAddressOf());
+            if (l1) {
+                l1->SetTrimming(&trim, ellipsis_small_.Get());
+                rt_->DrawTextLayout(D2D1::Point2F(text_l, st_top), l1.Get(), brush_title_.Get());
+            }
+        }
+
+        // Line 2: Full path / command / action hint
+        if (!vm_.status_text.empty()) {
+            Microsoft::WRL::ComPtr<IDWriteTextLayout> l2;
+            dwrite_factory_->CreateTextLayout(
+                vm_.status_text.c_str(), static_cast<UINT32>(vm_.status_text.size()),
+                font_small_.Get(), st_w, line_h, l2.GetAddressOf());
+            if (l2) {
+                l2->SetTrimming(&trim, ellipsis_small_.Get());
+                rt_->DrawTextLayout(D2D1::Point2F(text_l, st_top + line_h), l2.Get(), brush_dim_fg_.Get());
+            }
         }
     }
 
@@ -863,23 +910,6 @@ void PopupWindow::render_info() {
         info_rt_->CreateSolidColorBrush(color_from_rgb(theme_.item_dim_fg), ibrush_dim_.GetAddressOf());
     }
 
-    // Upload selected item 32x32 icon bitmap only when icon ID changes
-    if (vm_.preview_icon_id != info_icon_bmp_id_) {
-        info_icon_bmp_.Reset();
-        info_icon_bmp_id_ = vm_.preview_icon_id;
-        if (vm_.preview_icon && vm_.preview_icon->width > 0 && vm_.preview_icon->height > 0 &&
-            vm_.preview_icon->bgra.size() == static_cast<size_t>(vm_.preview_icon->width * vm_.preview_icon->height * 4)) {
-            D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
-                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-            info_rt_->CreateBitmap(
-                D2D1::SizeU(static_cast<UINT32>(vm_.preview_icon->width), static_cast<UINT32>(vm_.preview_icon->height)),
-                vm_.preview_icon->bgra.data(),
-                static_cast<UINT32>(vm_.preview_icon->width * 4),
-                bp,
-                info_icon_bmp_.GetAddressOf());
-        }
-    }
-
     float s = dpi_scale_;
     float w = static_cast<float>(info_w_);
     float h = static_cast<float>(info_h_);
@@ -945,49 +975,8 @@ void PopupWindow::render_info() {
         }
     }
 
-    // Selected Item Preview Card (32x32 icon + title + subtitle)
-    if (!vm_.preview_title.empty() && font_small_) {
-        float sep_y = std::round(y + 4.0f * s) + 0.5f;
-        info_rt_->DrawLine(D2D1::Point2F(b2, sep_y), D2D1::Point2F(w - b2, sep_y), ibrush_border_.Get(), 1.0f);
-        float py = sep_y + 8.0f * s;
-        float text_l = left;
-        float icon_sz = std::round(32.0f * s);
-
-        if (info_icon_bmp_) {
-            info_rt_->DrawBitmap(info_icon_bmp_.Get(),
-                                 D2D1::RectF(left, py + 2.0f * s, left + icon_sz, py + 2.0f * s + icon_sz));
-            text_l = left + icon_sz + 8.0f * s;
-        }
-
-        float tw = std::max(40.0f, right - text_l);
-        DWRITE_TRIMMING trim{};
-        trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
-
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> tl1;
-        dwrite_factory_->CreateTextLayout(
-            vm_.preview_title.c_str(), static_cast<UINT32>(vm_.preview_title.size()),
-            font_small_.Get(), tw, irow_h, tl1.GetAddressOf());
-        if (tl1) {
-            tl1->SetTrimming(&trim, ellipsis_small_.Get());
-            info_rt_->DrawTextLayout(D2D1::Point2F(text_l, py), tl1.Get(), ibrush_title_.Get());
-        }
-
-        if (!vm_.preview_sub.empty()) {
-            Microsoft::WRL::ComPtr<IDWriteTextLayout> tl2;
-            dwrite_factory_->CreateTextLayout(
-                vm_.preview_sub.c_str(), static_cast<UINT32>(vm_.preview_sub.size()),
-                font_small_.Get(), tw, irow_h, tl2.GetAddressOf());
-            if (tl2) {
-                tl2->SetTrimming(&trim, ellipsis_small_.Get());
-                info_rt_->DrawTextLayout(D2D1::Point2F(text_l, py + irow_h), tl2.Get(), ibrush_dim_.Get());
-            }
-        }
-    }
-
     HRESULT hr = info_rt_->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
-        info_icon_bmp_.Reset();
-        info_icon_bmp_id_ = 0;
         ibrush_dim_.Reset();
         ibrush_bar_.Reset();
         ibrush_val_.Reset();
