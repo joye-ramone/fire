@@ -33,10 +33,11 @@ constexpr UINT    kTimerIconDebounce = 105;
 constexpr int     kScopeCount        = 10;
 
 constexpr UINT kCmdTrayOpen      = 2001;
-constexpr UINT kCmdTrayConfig    = 2002;
-constexpr UINT kCmdTrayReload    = 2003;
-constexpr UINT kCmdTrayAutostart = 2004;
-constexpr UINT kCmdTrayExit      = 2005;
+constexpr UINT kCmdTraySettings  = 2002;
+constexpr UINT kCmdTrayConfig    = 2003;
+constexpr UINT kCmdTrayReload    = 2004;
+constexpr UINT kCmdTrayAutostart = 2005;
+constexpr UINT kCmdTrayExit      = 2006;
 
 const wchar_t* tab_label(ScopeFilter scope) {
     switch (scope) {
@@ -131,6 +132,7 @@ LauncherWindow::~LauncherWindow() {
 }
 
 bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
+    hinst_ = hinst;
     config_path_ = config_path;
 
     farui::Callbacks cb;
@@ -311,6 +313,19 @@ void LauncherWindow::open_config() {
     ShellExecuteW(nullptr, L"open", config_path_.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void LauncherWindow::open_settings_dialog() {
+    hide_popup();
+    settings_dlg_.open(
+        hinst_, config_path_, config_, to_farui_theme(config_),
+        [this]() { reload_all(); },
+        [this]() { open_config(); });
+}
+
+void LauncherWindow::open_tetris() {
+    hide_popup();
+    tetris_.open(hinst_, to_farui_theme(config_));
+}
+
 void LauncherWindow::register_global_hotkey() {
     if (!hwnd() || hotkey_registered_) return;
     if (RegisterHotKey(hwnd(), kHotkeyId, config_.hotkey_mods | MOD_NOREPEAT, config_.hotkey_vk)) {
@@ -350,13 +365,14 @@ void LauncherWindow::remove_tray_icon() {
 
 void LauncherWindow::show_tray_menu() {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, kCmdTrayOpen,   L"Open Fire");
-    AppendMenuW(menu, MF_STRING, kCmdTrayConfig, L"Edit fire.ini (F12)");
-    AppendMenuW(menu, MF_STRING, kCmdTrayReload, L"Reload Index (F11)");
+    AppendMenuW(menu, MF_STRING, kCmdTrayOpen,     L"Open Fire");
+    AppendMenuW(menu, MF_STRING, kCmdTraySettings, L"Fire Settings...");
+    AppendMenuW(menu, MF_STRING, kCmdTrayConfig,   L"Edit fire.ini (F12)");
+    AppendMenuW(menu, MF_STRING, kCmdTrayReload,   L"Reload Index (F11)");
     UINT auto_flags = MF_STRING | (is_autostart_enabled() ? MF_CHECKED : MF_UNCHECKED);
     AppendMenuW(menu, auto_flags, kCmdTrayAutostart, L"Start with Windows");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kCmdTrayExit,   L"Exit");
+    AppendMenuW(menu, MF_STRING, kCmdTrayExit,     L"Exit");
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -366,6 +382,7 @@ void LauncherWindow::show_tray_menu() {
 
     switch (cmd) {
         case kCmdTrayOpen:      show_popup(); break;
+        case kCmdTraySettings:  open_settings_dialog(); break;
         case kCmdTrayConfig:    open_config(); break;
         case kCmdTrayReload:    reload_all(); break;
         case kCmdTrayAutostart: toggle_autostart(); break;
@@ -642,6 +659,19 @@ void LauncherWindow::rebuild_matches() {
     } else {
         last_path_query_.clear();
         KillTimer(hwnd(), kTimerPathBrowse);
+    }
+
+    // Hidden Easter Egg: type "tetris" (or "play tetris")
+    if (q.size() == 6 || q.size() == 11) {
+        std::wstring lo = q;
+        for (auto& c : lo) c = static_cast<wchar_t>(towlower(c));
+        if (lo == L"tetris" || lo == L"play tetris") {
+            tetris_item_.title = L"Play Fire Tetris";
+            tetris_item_.subtitle = L"Secret Far-style arcade mode";
+            tetris_item_.target = L"fire:tetris";
+            tetris_item_.kind = SourceKind::Custom;
+            matches_.push_back(MatchResult{&tetris_item_, 9900, {}});
+        }
     }
 
     // Quick Capture Note ("note <text>" or "note")
@@ -1080,7 +1110,15 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         }
     }
 
-    // Quick Note & Timer actions
+    // Quick Note, Timer, Settings Dialog, and Hidden Tetris actions
+    if (item->target == L"fire:settings_ui") {
+        open_settings_dialog();
+        return;
+    }
+    if (item->target == L"fire:tetris") {
+        open_tetris();
+        return;
+    }
     if (item->target == L"fire:open_notes") {
         std::wstring np = get_notes_path();
         if (!std::filesystem::exists(np)) append_quick_note(L"Created Fire notes");
@@ -1460,6 +1498,8 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 everything_items_.clear();
                 rebuild_matches();
                 sync_view();
+            } else if (ctrl && vk == VK_OEM_COMMA) {
+                open_settings_dialog();
             } else if (ctrl && vk == 'H') {
                 config_.show_hotkeys = !config_.show_hotkeys;
                 sync_view();

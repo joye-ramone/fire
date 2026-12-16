@@ -461,4 +461,85 @@ bool append_ini_entry(const std::wstring& config_path,
     return true;
 }
 
+bool set_ini_keys(const std::wstring& config_path,
+                  const std::vector<IniUpdate>& updates) {
+    if (updates.empty()) return true;
+
+    std::vector<std::wstring> lines;
+    {
+        std::ifstream f(config_path, std::ios::binary);
+        if (f.is_open()) {
+            std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (raw.size() >= 3 &&
+                static_cast<unsigned char>(raw[0]) == 0xEF &&
+                static_cast<unsigned char>(raw[1]) == 0xBB &&
+                static_cast<unsigned char>(raw[2]) == 0xBF) {
+                raw.erase(0, 3);
+            }
+            std::wstringstream ss(utf8_to_wide(raw));
+            std::wstring ln;
+            while (std::getline(ss, ln)) {
+                if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
+                lines.push_back(std::move(ln));
+            }
+        }
+    }
+
+    for (const auto& u : updates) {
+        std::wstring target_sec = to_lower(u.section);
+        std::wstring target_key = to_lower(u.key);
+        int sec_start = -1;
+        int sec_end = -1;
+        int found_line = -1;
+
+        for (size_t i = 0; i < lines.size(); ++i) {
+            std::wstring t = trim(lines[i]);
+            if (t.size() >= 2 && t.front() == L'[' && t.back() == L']') {
+                std::wstring name = to_lower(trim(t.substr(1, t.size() - 2)));
+                if (sec_start >= 0) {
+                    sec_end = static_cast<int>(i);
+                    break;
+                }
+                if (name == target_sec) {
+                    sec_start = static_cast<int>(i);
+                }
+            } else if (sec_start >= 0 && !t.empty() && t[0] != L'#' && t[0] != L';') {
+                size_t eq = t.find(L'=');
+                if (eq != std::wstring::npos && to_lower(trim(t.substr(0, eq))) == target_key) {
+                    found_line = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+
+        std::wstring kv = u.key + L" = " + u.value;
+        if (found_line >= 0) {
+            lines[found_line] = kv;
+        } else if (sec_start >= 0) {
+            int insert_pos = (sec_end >= 0) ? sec_end : static_cast<int>(lines.size());
+            while (insert_pos > sec_start + 1 && trim(lines[insert_pos - 1]).empty()) --insert_pos;
+            lines.insert(lines.begin() + insert_pos, kv);
+        } else {
+            if (!lines.empty() && !trim(lines.back()).empty()) lines.push_back(L"");
+            lines.push_back(L"[" + u.section + L"]");
+            lines.push_back(kv);
+        }
+    }
+
+    std::ofstream out(config_path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+    for (const auto& ln : lines) {
+        std::string utf8 = wide_to_utf8(ln + L"\r\n");
+        out.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+    }
+    return true;
+}
+
+bool set_ini_key(const std::wstring& config_path,
+                 const std::wstring& section_name,
+                 const std::wstring& key,
+                 const std::wstring& value) {
+    return set_ini_keys(config_path, { IniUpdate{ section_name, key, value } });
+}
+
 } // namespace fire

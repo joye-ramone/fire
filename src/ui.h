@@ -2,8 +2,10 @@
 
 #include "farui/farui.h"
 #include "history.h"
+#include "settings_dialog.h"
 #include "sources.h"
 #include "sysinfo.h"
+#include "tetris.h"
 #include "types.h"
 #include <windows.h>
 #include <atomic>
@@ -42,6 +44,8 @@ public:
     void toggle_popup();
     void reload_all();
     void open_config();
+    void open_settings_dialog();
+    void open_tetris();
     void register_global_hotkey();
     void unregister_global_hotkey();
 
@@ -92,6 +96,7 @@ private:
     Item                     web_item_;
     Item                     note_item_;
     Item                     timer_item_;
+    Item                     tetris_item_;
     std::vector<MatchResult> matches_;
 
     // Cached UI data (avoids rebuilding static vectors on every keystroke/hover)
@@ -154,6 +159,10 @@ private:
     farui::ModalDialog confirm_dialog_;
     Item               pending_confirm_item_;
     bool               pending_confirm_ctrl_ = false;
+
+    HINSTANCE          hinst_ = nullptr;
+    TetrisWindow       tetris_;
+    SettingsDialog     settings_dlg_;
 };
 
 } // namespace fire

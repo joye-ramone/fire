@@ -27,6 +27,8 @@ add_executable(fire WIN32
     src/fuzzy.cpp
     src/sources.cpp
     src/sysinfo.cpp
+    src/tetris.cpp
+    src/settings_dialog.cpp
     src/launcher.cpp
     src/ui.cpp
     src/fire.rc

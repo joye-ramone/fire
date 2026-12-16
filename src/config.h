@@ -25,6 +25,22 @@ bool append_ini_entry(const std::wstring& config_path,
                       const std::wstring& section_name,
                       const std::wstring& entry_line);
 
+struct IniUpdate {
+    std::wstring section;
+    std::wstring key;
+    std::wstring value;
+};
+
+// Sets or inserts multiple `key = value` entries in fire.ini in a single read/write pass.
+bool set_ini_keys(const std::wstring& config_path,
+                  const std::vector<IniUpdate>& updates);
+
+// Sets or inserts `key = value` under `[section_name]` in fire.ini (preserves comments/formatting).
+bool set_ini_key(const std::wstring& config_path,
+                 const std::wstring& section_name,
+                 const std::wstring& key,
+                 const std::wstring& value);
+
 // Utility UTF-8 <-> UTF-16 conversions.
 std::wstring utf8_to_wide(const std::string& s);
 std::string  wide_to_utf8(const std::wstring& ws);
