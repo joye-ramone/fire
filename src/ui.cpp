@@ -52,6 +52,7 @@ const wchar_t* tab_label(ScopeFilter scope) {
         case ScopeFilter::All:      return L"All";
         case ScopeFilter::System:   return L"System";
         case ScopeFilter::Audio:    return L"Audio";
+        case ScopeFilter::Tile:     return L"Tiling";
     }
     return L"Recent";
 }
@@ -71,6 +72,7 @@ const wchar_t* scope_title(ScopeFilter scope, bool is_shell) {
         case ScopeFilter::All:      return L" FIRE: ALL ";
         case ScopeFilter::System:   return L" FIRE: SYSTEM ";
         case ScopeFilter::Audio:    return L" FIRE: AUDIO OUTPUTS ";
+        case ScopeFilter::Tile:     return L" FIRE: WINDOW TILING ";
     }
     return L" FIRE ";
 }
@@ -167,6 +169,17 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
     };
     cb.on_focus_lost = [this]() { hide_popup(); };
     cb.on_close = [this]() { hide_popup(); };
+    cb.on_modal_click = [this](bool ok) {
+        if (!confirm_dialog_.open) return;
+        confirm_dialog_.open = false;
+        if (ok) {
+            Item it = pending_confirm_item_;
+            bool ctrl = pending_confirm_ctrl_;
+            execute_confirmed_item(it, ctrl);
+        } else {
+            sync_view();
+        }
+    };
     cb.on_message = [this](UINT msg, WPARAM wp, LPARAM lp, LRESULT& out) {
         return on_window_message(msg, wp, lp, out);
     };
@@ -361,12 +374,17 @@ void LauncherWindow::show_tray_menu() {
 }
 
 void LauncherWindow::show_popup() {
+    // Capture the previously active window before Fire takes focus (used by Window Tiling commands)
+    HWND fg = GetForegroundWindow();
+    if (fg && fg != hwnd()) prev_fg_hwnd_ = fg;
+
     if (folder_watcher_.poll_changed()) {
         start_async_index(); // non-blocking background refresh
     }
     last_status_item_ = nullptr;
     current_icon_ptr_ = nullptr;
     current_icon_id_ = 0;
+    confirm_dialog_.open = false;
 
     query_.clear();
     scope_ = ScopeFilter::Recent;
@@ -586,6 +604,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
             }
         }
     }
+    vm.modal = confirm_dialog_;
     return vm;
 }
 
@@ -748,7 +767,7 @@ void LauncherWindow::rebuild_matches() {
         return;
     }
 
-    if (effective_scope == ScopeFilter::Recent) {
+    if (scope_ == ScopeFilter::Recent && effective_scope == ScopeFilter::Recent) {
         std::vector<std::pair<int64_t, MatchResult>> recent_hits;
         for (const auto& item : static_items_) {
             if (item.last_used <= 0) continue;
@@ -757,7 +776,7 @@ void LauncherWindow::rebuild_matches() {
                 recent_hits.push_back({item.last_used, std::move(*m)});
             }
         }
-        if (!recent_hits.empty() || q.empty()) {
+        if (!recent_hits.empty() || !matches_.empty() || q.empty()) {
             std::stable_sort(recent_hits.begin(), recent_hits.end(),
                              [&](const auto& a, const auto& b) {
                                  if (q.empty()) return a.first > b.first;
@@ -771,6 +790,7 @@ void LauncherWindow::rebuild_matches() {
             scroll_top_ = 0;
             return;
         }
+        // Only auto-jump to 0All when starting from 1Recent with zero matches
         scope_ = ScopeFilter::All;
         effective_scope = ScopeFilter::All;
     }
@@ -787,6 +807,7 @@ void LauncherWindow::rebuild_matches() {
             case ScopeFilter::Settings: return k == SourceKind::Setting || k == SourceKind::System;
             case ScopeFilter::System:   return k == SourceKind::System;
             case ScopeFilter::Audio:    return k == SourceKind::Audio;
+            case ScopeFilter::Tile:     return k == SourceKind::System;
             case ScopeFilter::Clip:     return k == SourceKind::Clip;
             case ScopeFilter::Procs:    return k == SourceKind::Proc;
             case ScopeFilter::Files:    return k == SourceKind::File;
@@ -796,6 +817,7 @@ void LauncherWindow::rebuild_matches() {
 
     for (const auto& item : static_items_) {
         if (!kind_allowed(item.kind)) continue;
+        if (effective_scope == ScopeFilter::Tile && item.target.rfind(L"tile:", 0) != 0) continue;
         // Parameterized commands ({1} in args): match first token of query against title!
         std::span<const std::wstring_view> item_tokens = tokens;
         if (!tokens.empty() && item.args.find(L"{1}") != std::wstring::npos) {
@@ -1002,8 +1024,13 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
     } else if (act_item.target == L"act:admin") {
         Item target = action_target_;
         close_quick_actions();
-        execute_item(target, true, config_.volume_step);
         hide_popup();
+        int vstep = config_.volume_step;
+        std::thread([t = std::move(target), vstep]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            execute_item(t, true, vstep);
+            CoUninitialize();
+        }).detach();
     } else if (act_item.target == L"act:copy") {
         Item copy_it;
         copy_it.kind = SourceKind::Calc;
@@ -1014,8 +1041,12 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
     } else if (act_item.target == L"act:open_folder") {
         std::wstring sel_args = L"/select,\"" + action_target_.target + L"\"";
         close_quick_actions();
-        ShellExecuteW(nullptr, L"open", L"explorer.exe", sel_args.c_str(), nullptr, SW_SHOWNORMAL);
         hide_popup();
+        std::thread([args = std::move(sel_args)]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+            CoUninitialize();
+        }).detach();
     }
 }
 
@@ -1084,6 +1115,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
                 scope_ = ScopeFilter::Audio;
                 audio_items_ = enumerate_audio_outputs();
             }
+            else if (sname == L"tile")     scope_ = ScopeFilter::Tile;
             else if (sname == L"clip")     scope_ = ScopeFilter::Clip;
             else if (sname == L"procs") {
                 scope_ = ScopeFilter::Procs;
@@ -1112,16 +1144,49 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         }
     }
 
-    if (item->kind != SourceKind::Calc && item->kind != SourceKind::Window &&
-        item->kind != SourceKind::Clip && item->kind != SourceKind::Proc &&
-        item->kind != SourceKind::Web && item->kind != SourceKind::Shell &&
-        item->target.rfind(L"fire:", 0) != 0) {
-        std::wstring hkey = item_history_key(*item);
+    // Window Tiling commands act on the previously focused window
+    if (item->target.rfind(L"tile:", 0) == 0) {
+        std::wstring mode = item->target;
+        hide_popup();
+        tile_window(prev_fg_hwnd_, mode);
+        return;
+    }
+
+    // Confirm destructive actions (Restart, Shut Down, Sign Out, Empty Recycle Bin, Kill Process)
+    bool needs_confirm = (item->kind == SourceKind::Proc) ||
+                         (item->target == L"sys:restart") ||
+                         (item->target == L"sys:shutdown") ||
+                         (item->target == L"sys:signout") ||
+                         (item->target == L"sys:emptybin");
+    if (needs_confirm) {
+        pending_confirm_item_ = *item;
+        pending_confirm_ctrl_ = ctrl_mod;
+        confirm_dialog_.open = true;
+        confirm_dialog_.title = L" CONFIRM ";
+        confirm_dialog_.message = (item->kind == SourceKind::Proc)
+            ? (L"Terminate " + item->target + L"?")
+            : (L"Run \"" + item->title + L"\"?");
+        confirm_dialog_.ok_label = L" Yes ";
+        confirm_dialog_.cancel_label = L" No ";
+        confirm_dialog_.focused_btn = 1; // default safely to No
+        sync_view();
+        return;
+    }
+
+    execute_confirmed_item(*item, ctrl_mod);
+}
+
+void LauncherWindow::execute_confirmed_item(const Item& item, bool ctrl_mod) {
+    if (item.kind != SourceKind::Calc && item.kind != SourceKind::Window &&
+        item.kind != SourceKind::Clip && item.kind != SourceKind::Proc &&
+        item.kind != SourceKind::Web && item.kind != SourceKind::Shell &&
+        item.target.rfind(L"fire:", 0) != 0) {
+        std::wstring hkey = item_history_key(item);
         history_.record_launch(hkey);
         int new_frec = history_.compute_frecency(hkey);
         int64_t new_ts = history_.get_last_used(hkey);
         for (auto& si : static_items_) {
-            if (&si == item) {
+            if (si.target == item.target && si.args == item.args) {
                 si.frecency = new_frec;
                 si.last_used = new_ts;
                 break;
@@ -1130,13 +1195,34 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
     }
 
     // Parameterized command substitution ({1} replaced by arguments after first space in query)
-    Item exec_copy = *item;
+    Item exec_copy = item;
     size_t ph1 = exec_copy.args.find(L"{1}");
     if (ph1 != std::wstring::npos) {
         size_t sp_arg = query_.find(L' ');
         std::wstring user_arg = (sp_arg != std::wstring::npos && sp_arg + 1 < query_.size())
             ? query_.substr(sp_arg + 1) : L"";
         exec_copy.args.replace(ph1, 3, user_arg);
+    }
+
+    // Hide Fire IMMEDIATELY (0ms) before handing off external OS launches (ShellExecuteW can take 200-500ms)
+    bool is_internal = (exec_copy.target.rfind(L"fire:", 0) == 0) ||
+                       (exec_copy.target.rfind(L"sys:", 0) == 0) ||
+                       (exec_copy.kind == SourceKind::Audio) ||
+                       (exec_copy.kind == SourceKind::Proc) ||
+                       (exec_copy.kind == SourceKind::Window) ||
+                       (exec_copy.kind == SourceKind::Calc) ||
+                       (exec_copy.kind == SourceKind::Clip) ||
+                       (exec_copy.kind == SourceKind::Snippet);
+
+    if (!is_internal) {
+        hide_popup();
+        int vstep = config_.volume_step;
+        std::thread([it = std::move(exec_copy), ctrl_mod, vstep]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            execute_item(it, ctrl_mod, vstep);
+            CoUninitialize();
+        }).detach();
+        return;
     }
 
     bool direct_paste = ctrl_mod && (exec_copy.kind == SourceKind::Clip || exec_copy.kind == SourceKind::Snippet);
@@ -1165,6 +1251,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
 }
 
 void LauncherWindow::on_char(wchar_t ch) {
+    if (confirm_dialog_.open) return;
     if (ch < 32 || ch == 127) return;
     query_.push_back(ch);
     rebuild_matches();
@@ -1173,6 +1260,33 @@ void LauncherWindow::on_char(wchar_t ch) {
 }
 
 void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
+    // Handle active Far-style confirmation dialog first
+    if (confirm_dialog_.open) {
+        if (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_TAB) {
+            confirm_dialog_.focused_btn ^= 1;
+            sync_view();
+        } else if (vk == 'Y') {
+            confirm_dialog_.open = false;
+            Item it = pending_confirm_item_;
+            bool cm = pending_confirm_ctrl_;
+            execute_confirmed_item(it, cm);
+        } else if (vk == 'N' || vk == VK_ESCAPE) {
+            confirm_dialog_.open = false;
+            sync_view();
+        } else if (vk == VK_RETURN) {
+            bool ok = (confirm_dialog_.focused_btn == 0);
+            confirm_dialog_.open = false;
+            if (ok) {
+                Item it = pending_confirm_item_;
+                bool cm = pending_confirm_ctrl_;
+                execute_confirmed_item(it, cm);
+            } else {
+                sync_view();
+            }
+        }
+        return;
+    }
+
     bool ralt = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
     bool ctrl = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) && !ralt;
     bool alt  = is_syskey ||
@@ -1200,12 +1314,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
         auto try_run_list = [&](const std::vector<Item>& list) -> bool {
             for (const auto& item : list) {
                 if (item.hotkey == target_hk) {
-                    SpecialAction act = execute_item(item, ctrl, config_.volume_step);
-                    if (act == SpecialAction::KeepOpen) sync_view();
-                    else if (act == SpecialAction::OpenConfig) open_config();
-                    else if (act == SpecialAction::Reload) reload_all();
-                    else if (act == SpecialAction::Exit) PostQuitMessage(0);
-                    else hide_popup();
+                    execute_confirmed_item(item, ctrl);
                     return true;
                 }
             }

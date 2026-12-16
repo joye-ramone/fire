@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.h"
+#include <windows.h>
 #include <string>
 
 namespace fire {
@@ -40,6 +41,10 @@ bool set_default_audio_output(const std::wstring& device_id);
 // Appends a timestamped quick note to fire_notes.md next to fire.exe.
 std::wstring get_notes_path();
 void append_quick_note(const std::wstring& note_text);
+
+// Tiles/snaps a target window ("tile:left", "tile:right", "tile:top", "tile:bottom",
+// "tile:center", "tile:max", "tile:nextmon", "tile:topmost").
+bool tile_window(HWND target, const std::wstring& mode);
 
 // Executes an Item (or returns a SpecialAction if it's a built-in fire:* command).
 SpecialAction execute_item(const Item& item, bool run_as_admin = false, int volume_step = 5);

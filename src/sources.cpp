@@ -175,8 +175,16 @@ void add_system_actions(std::vector<Item>& out, const AppConfig& config) {
         { L"System: Sign Out",           L"sys:signout",  L"logoff logout" },
         { L"System: Restart PC",         L"sys:restart",  L"reboot" },
         { L"System: Shut Down PC",       L"sys:shutdown", L"power off halt" },
-        { L"System: Empty Recycle Bin",  L"sys:emptybin",  L"trash clean delete" },
+        { L"System: Empty Recycle Bin",   L"sys:emptybin",  L"trash clean delete" },
         { L"System: Start Fire on Login", L"sys:autostart", L"autostart boot startup login" },
+        { L"Tile: Left Half",             L"tile:left",     L"window snap align half left" },
+        { L"Tile: Right Half",            L"tile:right",    L"window snap align half right" },
+        { L"Tile: Top Half",              L"tile:top",      L"window snap align half top" },
+        { L"Tile: Bottom Half",           L"tile:bottom",   L"window snap align half bottom" },
+        { L"Tile: Center 75%",            L"tile:center",   L"window snap align center" },
+        { L"Tile: Maximize / Restore",    L"tile:max",      L"window snap fullscreen zoom" },
+        { L"Tile: Next Monitor",          L"tile:nextmon",  L"window move screen display monitor" },
+        { L"Tile: Toggle Always On Top",  L"tile:topmost",  L"window pin float stay on top" },
     };
 
     for (const auto& s : kSys) {
@@ -740,6 +748,7 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     }
     if (config.enable_windows) {
         add_group(L"Open Windows", L"fire:scope:windows", L"switch window tab");
+        add_group(L"Window Tiling", L"fire:scope:tile", L"tile snap left right center monitor topmost");
     }
     if (config.enable_apps || config.enable_uwp) {
         add_group(L"Installed Apps", L"fire:scope:apps", L"programs applications start menu");

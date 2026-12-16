@@ -1,4 +1,9 @@
+option(FARUI_BUILD_EXAMPLES "Build standalone farui examples" OFF)
+
 add_library(farui STATIC
+    src/canvas.cpp
+    src/window.cpp
+    src/widgets.cpp
     src/farui.cpp
 )
 
@@ -22,3 +27,8 @@ target_link_libraries(farui PUBLIC
     gdi32
     dwmapi
 )
+
+if(FARUI_BUILD_EXAMPLES)
+    add_executable(farui_demo WIN32 examples/table_monitor.cpp)
+    target_link_libraries(farui_demo PRIVATE farui)
+endif()

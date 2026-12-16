@@ -28,6 +28,7 @@ enum class ScopeFilter {
     Files,    // Visual pos 9 ('9Files', F9)
     System,   // Drill-down only ("System & Audio »")
     Audio,    // Drill-down only ("Audio Output Devices »")
+    Tile,     // Drill-down only ("Window Tiling »")
 };
 
 class LauncherWindow {
@@ -63,6 +64,7 @@ private:
     void close_quick_actions();
     void execute_quick_action(const Item& act_item);
     void run_selected(bool ctrl_mod);
+    void execute_confirmed_item(const Item& item, bool ctrl_mod);
     void on_char(wchar_t ch);
     void on_keydown(WPARAM vk, bool is_syskey, bool is_repeat);
     bool on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& out);
@@ -146,6 +148,12 @@ private:
     farui::IconPixels              ready_icon_pixels_;
     const farui::IconPixels*       current_icon_ptr_ = nullptr;
     uint64_t                       current_icon_id_ = 0;
+
+    // Previously focused window (for Window Tiling) + destructive-action confirmation modal
+    HWND               prev_fg_hwnd_ = nullptr;
+    farui::ModalDialog confirm_dialog_;
+    Item               pending_confirm_item_;
+    bool               pending_confirm_ctrl_ = false;
 };
 
 } // namespace fire

@@ -244,6 +244,91 @@ void append_quick_note(const std::wstring& note_text) {
     if (f.is_open()) f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
 }
 
+static BOOL CALLBACK collect_monitors_cb(HMONITOR hmon, HDC, LPRECT, LPARAM lp) {
+    auto* list = reinterpret_cast<std::vector<HMONITOR>*>(lp);
+    list->push_back(hmon);
+    return TRUE;
+}
+
+bool tile_window(HWND target, const std::wstring& mode) {
+    if (!target || !IsWindow(target)) return false;
+
+    if (mode == L"tile:topmost") {
+        LONG ex = GetWindowLongW(target, GWL_EXSTYLE);
+        bool is_top = (ex & WS_EX_TOPMOST) != 0;
+        SetWindowPos(target, is_top ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetForegroundWindow(target);
+        return true;
+    }
+
+    if (mode == L"tile:max") {
+        ShowWindow(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE);
+        SetForegroundWindow(target);
+        return true;
+    }
+
+    HMONITOR cur_mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(cur_mon, &mi)) return false;
+
+    RECT wa = mi.rcWork;
+    int mw = wa.right - wa.left;
+    int mh = wa.bottom - wa.top;
+
+    if (mode == L"tile:nextmon") {
+        std::vector<HMONITOR> mons;
+        EnumDisplayMonitors(nullptr, nullptr, &collect_monitors_cb, reinterpret_cast<LPARAM>(&mons));
+        if (mons.size() < 2) return false;
+        size_t idx = 0;
+        for (size_t i = 0; i < mons.size(); ++i) {
+            if (mons[i] == cur_mon) { idx = (i + 1) % mons.size(); break; }
+        }
+        MONITORINFO nmi{};
+        nmi.cbSize = sizeof(nmi);
+        if (!GetMonitorInfoW(mons[idx], &nmi)) return false;
+
+        bool was_max = (IsZoomed(target) != FALSE);
+        RECT wr{};
+        GetWindowRect(target, &wr);
+        int ww = std::min<int>(wr.right - wr.left, nmi.rcWork.right - nmi.rcWork.left);
+        int wh = std::min<int>(wr.bottom - wr.top, nmi.rcWork.bottom - nmi.rcWork.top);
+        int nx = nmi.rcWork.left + ((nmi.rcWork.right - nmi.rcWork.left) - ww) / 2;
+        int ny = nmi.rcWork.top + ((nmi.rcWork.bottom - nmi.rcWork.top) - wh) / 2;
+        ShowWindow(target, SW_RESTORE);
+        SetWindowPos(target, nullptr, nx, ny, ww, wh, SWP_NOZORDER);
+        if (was_max) ShowWindow(target, SW_MAXIMIZE);
+        SetForegroundWindow(target);
+        return true;
+    }
+
+    int x = wa.left, y = wa.top, w = mw, h = mh;
+    if (mode == L"tile:left") {
+        w = mw / 2;
+    } else if (mode == L"tile:right") {
+        x = wa.left + mw / 2;
+        w = mw - mw / 2;
+    } else if (mode == L"tile:top") {
+        h = mh / 2;
+    } else if (mode == L"tile:bottom") {
+        y = wa.top + mh / 2;
+        h = mh - mh / 2;
+    } else if (mode == L"tile:center") {
+        w = static_cast<int>(mw * 0.75f);
+        h = static_cast<int>(mh * 0.80f);
+        x = wa.left + (mw - w) / 2;
+        y = wa.top + (mh - h) / 2;
+    } else {
+        return false;
+    }
+
+    ShowWindow(target, SW_RESTORE);
+    SetWindowPos(target, nullptr, x, y, w, h, SWP_NOZORDER);
+    SetForegroundWindow(target);
+    return true;
+}
+
 SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step) {
     if (item.target == L"fire:config") return SpecialAction::OpenConfig;
     if (item.target == L"fire:reload") return SpecialAction::Reload;

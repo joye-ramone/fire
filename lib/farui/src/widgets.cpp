@@ -1,0 +1,328 @@
+#include "farui/widgets.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace farui {
+
+void draw_text_input(Canvas& cv, const Rect& area,
+                     std::wstring_view query, std::wstring_view counter,
+                     std::wstring_view prompt) {
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+    cv.fill_rect(area, t.input_bg);
+
+    Rect inner = area.inset(8.0f * s, 0.0f);
+    Rect prompt_rc = inner.split_left(20.0f * s);
+    cv.text(prompt_rc, prompt, t.prompt_fg, FontRole::Main);
+
+    if (!counter.empty()) {
+        Rect cnt_rc = inner.split_right(110.0f * s, 6.0f * s);
+        cv.text(cnt_rc, counter, t.item_dim_fg, FontRole::Small, Align::Right);
+    }
+
+    std::wstring disp;
+    disp.reserve(query.size() + 1);
+    disp.append(query);
+    disp.push_back(L'_');
+    cv.text(inner, disp, t.input_fg, FontRole::Main, Align::Left, true);
+}
+
+std::vector<Rect> draw_tab_bar(Canvas& cv, const Rect& area,
+                               const std::vector<TabItem>& tabs,
+                               int active_tab, int hovered_tab) {
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+    std::vector<Rect> hitboxes;
+    hitboxes.reserve(tabs.size());
+
+    float tx = area.x + 8.0f * s;
+    float hpad = std::round(6.0f * s);
+
+    for (int ti = 0; ti < static_cast<int>(tabs.size()); ++ti) {
+        const auto& tab = tabs[ti];
+        std::wstring combined = tab.key_prefix + tab.label;
+        float text_w = cv.measure_text_width(combined, FontRole::Small);
+        float tw = text_w + hpad * 2.0f;
+        Rect trc{ tx, area.y + 1.0f * s, tw, std::max(1.0f, area.h - 2.0f * s) };
+        hitboxes.push_back(trc);
+
+        bool active = (ti == active_tab);
+        if (active) {
+            cv.fill_rect(trc, t.sel_bg);
+        } else if (ti == hovered_tab) {
+            cv.stroke_rect(trc, t.prompt_fg, 1.0f);
+        }
+
+        Rect text_rc{ std::round(tx + hpad), area.y, text_w + 4.0f, area.h };
+        cv.text_prefix_accent(text_rc, tab.key_prefix, tab.label,
+                              active ? t.sel_fg : t.prompt_fg,
+                              active ? t.title_fg : t.item_dim_fg,
+                              FontRole::Small);
+        tx += tw + 2.0f * s;
+    }
+    return hitboxes;
+}
+
+void draw_list_view(Canvas& cv, const Rect& area,
+                    const std::vector<ListRow>& visible_rows,
+                    int selected_in_view, int hovered_in_view,
+                    float row_h, std::wstring_view empty_message) {
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+
+    if (visible_rows.empty()) {
+        Rect rc{ area.x + 28.0f * s, area.y, std::max(40.0f, area.w - 36.0f * s), row_h };
+        cv.text(rc, empty_message, t.item_dim_fg, FontRole::Main);
+        return;
+    }
+
+    float mnemonic_w = 24.0f * s;
+    float tag_w = 92.0f * s;
+
+    for (int i = 0; i < static_cast<int>(visible_rows.size()); ++i) {
+        const auto& row = visible_rows[i];
+        bool is_sel = (i == selected_in_view);
+        Rect row_rc{ area.x, area.y + i * row_h, area.w, row_h };
+
+        if (is_sel) {
+            cv.fill_rect(row_rc, t.sel_bg);
+        }
+        if (i == hovered_in_view) {
+            cv.stroke_rect(row_rc, t.prompt_fg, 1.0f);
+            cv.fill_rect({ row_rc.x, row_rc.y, std::round(3.0f * s), row_rc.h }, t.match_fg);
+        }
+
+        Rect inner = row_rc.inset(8.0f * s, 0.0f);
+        Rect hk_rc = inner.split_left(mnemonic_w);
+        if (row.mnemonic != 0) {
+            wchar_t hk[2] = { row.mnemonic, 0 };
+            cv.text(hk_rc, std::wstring_view(hk, 1), t.match_fg, FontRole::Main);
+        }
+
+        if (!row.tag.empty()) {
+            Rect tag_rc = inner.split_right(tag_w, 8.0f * s);
+            cv.text(tag_rc, row.tag, is_sel ? t.sel_fg : t.item_dim_fg, FontRole::Small, Align::Right);
+        }
+
+        cv.text_highlighted(inner, row.title, row.highlights,
+                            is_sel ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+    }
+}
+
+void draw_table_view(Canvas& cv, const Rect& area,
+                     const std::vector<TableColumn>& columns,
+                     const std::vector<TableRow>& visible_rows,
+                     int selected_in_view, int hovered_in_view,
+                     float row_h) {
+    if (columns.empty() || area.empty()) return;
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+
+    Rect body = area;
+    Rect hdr = body.split_top(row_h);
+    cv.hline(area.left(), area.right(), hdr.bottom(), t.border);
+
+    // Header cells + vertical column dividers
+    float cx = area.x;
+    for (size_t c = 0; c < columns.size(); ++c) {
+        float cw = (c + 1 == columns.size()) ? (area.right() - cx) : std::round(area.w * columns[c].width_ratio);
+        Rect cell{ cx + 6.0f * s, hdr.y, std::max(10.0f, cw - 12.0f * s), hdr.h };
+        cv.text(cell, columns[c].header, t.title_fg, FontRole::Small, columns[c].align, true);
+        if (c > 0) {
+            cv.vline(cx, area.top(), area.bottom(), t.item_dim_fg);
+        }
+        cx += cw;
+    }
+
+    // Data rows
+    for (int i = 0; i < static_cast<int>(visible_rows.size()); ++i) {
+        float ry = body.y + 2.0f * s + i * row_h;
+        if (ry + row_h > body.bottom() + 1.0f) break;
+        bool is_sel = (i == selected_in_view);
+        Rect row_rc{ area.x, ry, area.w, row_h };
+        if (is_sel) cv.fill_rect(row_rc, t.sel_bg);
+        if (i == hovered_in_view) cv.stroke_rect(row_rc, t.prompt_fg, 1.0f);
+
+        float x = area.x;
+        const auto& cells = visible_rows[i].cells;
+        for (size_t c = 0; c < columns.size(); ++c) {
+            float cw = (c + 1 == columns.size()) ? (area.right() - x) : std::round(area.w * columns[c].width_ratio);
+            if (c < cells.size()) {
+                Rect cell{ x + 6.0f * s, ry, std::max(10.0f, cw - 12.0f * s), row_h };
+                cv.text(cell, cells[c], is_sel ? t.sel_fg : t.item_fg, FontRole::Small, columns[c].align, true);
+            }
+            x += cw;
+        }
+    }
+}
+
+void draw_key_value_list(Canvas& cv, const Rect& area,
+                         const std::vector<InfoRow>& rows, float label_width) {
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+    float row_h = std::round((t.font_size + 4.0f) * s);
+    float bar_extra = std::round(10.0f * s);
+    float lbl_w = std::round(label_width * s);
+    float y = area.y;
+
+    for (const auto& row : rows) {
+        if (y + row_h > area.bottom() + 2.0f) break;
+        Rect r{ area.x, y, area.w, row_h };
+        Rect lrc = r.split_left(lbl_w);
+        cv.text(lrc, row.label, t.prompt_fg, FontRole::Small, Align::Left);
+        cv.text(r, row.value, t.item_fg, FontRole::Small, Align::Right, true);
+        y += row_h;
+
+        if (row.bar_pct >= 0.0f) {
+            float bar_h = std::round(7.0f * s);
+            cv.progress_bar({ area.x, std::round(y + 1.0f * s), area.w, bar_h },
+                            row.bar_pct, t.border, t.item_dim_fg);
+            y += bar_extra;
+        }
+    }
+}
+
+void draw_hotkeys_list(Canvas& cv, const Rect& area,
+                       const std::vector<HotkeyEntry>& entries, float key_width) {
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+    float row_h = std::round((t.font_size + 3.0f) * s);
+    float kw = std::round(key_width * s);
+    float y = area.y;
+
+    for (const auto& hk : entries) {
+        if (y + row_h > area.bottom() + 2.0f) break;
+        Rect r{ area.x, y, area.w, row_h };
+        Rect krc = r.split_left(kw);
+        cv.text(krc, hk.key, t.match_fg, FontRole::Small, Align::Left);
+        cv.text(r, hk.desc, t.item_fg, FontRole::Small, Align::Left, true);
+        y += row_h;
+    }
+}
+
+void draw_status_bar(Canvas& cv, const Rect& area,
+                     std::wstring_view title, std::wstring_view tag,
+                     std::wstring_view detail_line,
+                     const IconPixels* icon, uint64_t icon_id,
+                     bool reserve_icon_slot) {
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+    Rect inner = area.inset(8.0f * s, 0.0f);
+
+    if (reserve_icon_slot) {
+        float icon_sz = std::round(32.0f * s);
+        Rect icon_col = inner.split_left(icon_sz, 10.0f * s);
+        float iy = std::round(icon_col.y + (icon_col.h - icon_sz) * 0.5f);
+        cv.draw_icon({ icon_col.x, iy, icon_sz, icon_sz }, icon, icon_id);
+    }
+
+    float line_h = std::round(inner.h * 0.5f);
+    Rect l1 = inner.split_top(line_h);
+    Rect l2 = inner;
+
+    if (!title.empty()) {
+        std::wstring hdr(title);
+        if (!tag.empty()) { hdr += L"   "; hdr.append(tag); }
+        cv.text(l1, hdr, t.title_fg, FontRole::Small, Align::Left, true);
+    }
+    if (!detail_line.empty()) {
+        cv.text(l2, detail_line, t.item_dim_fg, FontRole::Small, Align::Left, true);
+    }
+}
+
+void draw_checkbox(Canvas& cv, const Rect& area, bool checked,
+                   std::wstring_view label, int accel_idx, bool focused) {
+    const auto& t = cv.theme();
+    if (focused) cv.fill_rect(area, t.sel_bg);
+    std::wstring text = (checked ? L"[x] " : L"[ ] ");
+    text.append(label);
+    std::vector<int> hl;
+    if (accel_idx >= 0 && accel_idx < static_cast<int>(label.size())) {
+        hl.push_back(4 + accel_idx);
+    }
+    cv.text_highlighted(area, text, hl, focused ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+}
+
+void draw_radio(Canvas& cv, const Rect& area, bool selected,
+                std::wstring_view label, int accel_idx, bool focused) {
+    const auto& t = cv.theme();
+    if (focused) cv.fill_rect(area, t.sel_bg);
+    std::wstring text = (selected ? L"(\u2022) " : L"( ) ");
+    text.append(label);
+    std::vector<int> hl;
+    if (accel_idx >= 0 && accel_idx < static_cast<int>(label.size())) {
+        hl.push_back(4 + accel_idx);
+    }
+    cv.text_highlighted(area, text, hl, focused ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+}
+
+void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
+    if (!open) return;
+    const auto& t = cv.theme();
+    float s = cv.dpi_scale();
+
+    // Dim backdrop
+    cv.fill_rect(window_bounds, 0x000000, 0.65f);
+
+    float dw = std::min(window_bounds.w - 40.0f * s, std::round(460.0f * s));
+    float dh = std::round(138.0f * s);
+    Rect dlg{
+        std::round(window_bounds.x + (window_bounds.w - dw) * 0.5f),
+        std::round(window_bounds.y + (window_bounds.h - dh) * 0.5f),
+        dw, dh
+    };
+
+    cv.fill_rect(dlg, t.bg);
+    auto box = cv.double_box(dlg, title);
+    Rect inner = box.inner.inset(10.0f * s, 8.0f * s);
+
+    // Far Manager style horizontal divider above "{ OK }  [ Cancel ]" button strip
+    Rect btn_row = inner.split_bottom(std::round(28.0f * s), 10.0f * s);
+    cv.hline(box.inner.left(), box.inner.right(), btn_row.top() - 5.0f * s, t.border);
+    cv.text(inner, message, t.item_fg, FontRole::Main, Align::Center, true);
+
+    auto trim_lbl = [](std::wstring_view sv) {
+        while (!sv.empty() && sv.front() == L' ') sv.remove_prefix(1);
+        while (!sv.empty() && sv.back() == L' ') sv.remove_suffix(1);
+        return std::wstring(sv);
+    };
+
+    if (cancel_label.empty()) {
+        std::wstring ok_txt = L"{ " + trim_lbl(ok_label) + L" }";
+        float bw = cv.measure_text_width(ok_txt, FontRole::Main) + 16.0f * s;
+        ok_rect = { std::round(btn_row.x + (btn_row.w - bw) * 0.5f), btn_row.y, bw, btn_row.h };
+        cancel_rect = {};
+        cv.text(ok_rect, ok_txt, t.match_fg, FontRole::Main, Align::Center);
+    } else {
+        std::wstring ok_txt = (focused_btn == 0 ? L"{ " : L"[ ") + trim_lbl(ok_label) + (focused_btn == 0 ? L" }" : L" ]");
+        std::wstring cn_txt = (focused_btn == 1 ? L"{ " : L"[ ") + trim_lbl(cancel_label) + (focused_btn == 1 ? L" }" : L" ]");
+        float ok_w = cv.measure_text_width(ok_txt, FontRole::Main) + 16.0f * s;
+        float cn_w = cv.measure_text_width(cn_txt, FontRole::Main) + 16.0f * s;
+        float gap = std::round(14.0f * s);
+        float tot = ok_w + cn_w + gap;
+        float bx = std::round(btn_row.x + (btn_row.w - tot) * 0.5f);
+
+        ok_rect     = { bx, btn_row.y, ok_w, btn_row.h };
+        cancel_rect = { bx + ok_w + gap, btn_row.y, cn_w, btn_row.h };
+
+        cv.text(ok_rect, ok_txt, focused_btn == 0 ? t.match_fg : t.item_fg, FontRole::Main, Align::Center);
+        cv.text(cancel_rect, cn_txt, focused_btn == 1 ? t.match_fg : t.item_fg, FontRole::Main, Align::Center);
+    }
+}
+
+SplitPane SplitPane::horizontal(const Rect& area, float ratio, float gap) {
+    float left_w = std::round(area.w * std::clamp(ratio, 0.1f, 0.9f));
+    Rect r = area;
+    Rect first = r.split_left(left_w, gap);
+    return { first, r, first.right() + gap * 0.5f };
+}
+
+SplitPane SplitPane::vertical(const Rect& area, float ratio, float gap) {
+    float top_h = std::round(area.h * std::clamp(ratio, 0.1f, 0.9f));
+    Rect r = area;
+    Rect first = r.split_top(top_h, gap);
+    return { first, r, first.bottom() + gap * 0.5f };
+}
+
+} // namespace farui
