@@ -25,8 +25,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja ^
             -DCMAKE_BUILD_TYPE=Release ^
-            -DCMAKE_CXX_COMPILER=clang-cl ^
-            -DCMAKE_LINKER=lld-link ^
+            -DCMAKE_CXX_COMPILER="%llvmX64%\clang-cl.exe" ^
+            -DCMAKE_LINKER="%llvmX64%\lld-link.exe" ^
             -DFARUI_BUILD_EXAMPLES=ON
 
       - name: Build Fire and farui_demo
