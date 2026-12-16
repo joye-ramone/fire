@@ -2,11 +2,10 @@
 
 #include <algorithm>
 #include <cwctype>
-#include <sstream>
 
 namespace fire {
 
-static bool is_word_boundary(const std::wstring& s, size_t idx) {
+static bool is_word_boundary(std::wstring_view s, size_t idx) {
     if (idx == 0) return true;
     wchar_t prev = s[idx - 1];
     wchar_t curr = s[idx];
@@ -17,7 +16,7 @@ static bool is_word_boundary(const std::wstring& s, size_t idx) {
     return false;
 }
 
-static std::optional<FuzzyScore> fuzzy_match_single(const std::wstring& token, const std::wstring& text) {
+static std::optional<FuzzyScore> fuzzy_match_single(std::wstring_view token, std::wstring_view text) {
     if (token.empty()) return FuzzyScore{0, {}};
     if (token.size() > text.size()) return std::nullopt;
 
@@ -56,65 +55,70 @@ static std::optional<FuzzyScore> fuzzy_match_single(const std::wstring& token, c
     return FuzzyScore{score, std::move(indices)};
 }
 
-std::optional<FuzzyScore> fuzzy_match(const std::wstring& query, const std::wstring& text) {
-    if (query.empty()) return FuzzyScore{0, {}};
+std::vector<std::wstring_view> split_query_tokens(std::wstring_view query) {
+    std::vector<std::wstring_view> tokens;
+    size_t i = 0;
+    while (i < query.size()) {
+        while (i < query.size() && iswspace(query[i])) ++i;
+        size_t start = i;
+        while (i < query.size() && !iswspace(query[i])) ++i;
+        if (i > start) {
+            tokens.push_back(query.substr(start, i - start));
+        }
+    }
+    return tokens;
+}
 
-    // Multi-word space-separated matching: every whitespace-delimited token must match.
-    std::wstringstream ss(query);
-    std::wstring tok;
+std::optional<FuzzyScore> fuzzy_match(std::wstring_view query, std::wstring_view text) {
+    auto tokens = split_query_tokens(query);
+    if (tokens.empty()) return FuzzyScore{0, {}};
+
     int total_score = 0;
     std::vector<int> all_indices;
-    bool any = false;
-
-    while (ss >> tok) {
-        any = true;
+    for (auto tok : tokens) {
         auto m = fuzzy_match_single(tok, text);
         if (!m) return std::nullopt;
         total_score += m->score;
         all_indices.insert(all_indices.end(), m->indices.begin(), m->indices.end());
     }
-    if (!any) return FuzzyScore{0, {}};
 
-    std::sort(all_indices.begin(), all_indices.end());
-    all_indices.erase(std::unique(all_indices.begin(), all_indices.end()), all_indices.end());
+    if (tokens.size() > 1) {
+        std::sort(all_indices.begin(), all_indices.end());
+        all_indices.erase(std::unique(all_indices.begin(), all_indices.end()), all_indices.end());
+    }
     return FuzzyScore{total_score, std::move(all_indices)};
 }
 
-std::optional<MatchResult> match_item(const std::wstring& query, const Item& item) {
-    if (query.empty()) {
+std::optional<MatchResult> match_item_tokens(std::span<const std::wstring_view> tokens, const Item& item) {
+    if (tokens.empty()) {
         int base = item.frecency * 5;
         if (item.kind == SourceKind::Custom) base += 60;
         if (item.kind == SourceKind::Group)  base += 45;
         return MatchResult{&item, base, {}};
     }
 
-    // Split into tokens; each token must match title, keywords, or subtitle.
-    std::wstringstream ss(query);
-    std::wstring tok;
     int total_score = 0;
     std::vector<int> title_indices;
     bool any_title = false;
-    bool any_tok = false;
 
-    while (ss >> tok) {
-        any_tok = true;
+    for (auto tok : tokens) {
         if (auto fm = fuzzy_match_single(tok, item.title)) {
             any_title = true;
             total_score += fm->score + 100;
             title_indices.insert(title_indices.end(), fm->indices.begin(), fm->indices.end());
-        } else if (!item.keywords.empty() && fuzzy_match_single(tok, item.keywords).has_value()) {
-            total_score += fuzzy_match_single(tok, item.keywords)->score;
-        } else if (!item.subtitle.empty() && fuzzy_match_single(tok, item.subtitle).has_value()) {
-            total_score += fuzzy_match_single(tok, item.subtitle)->score - 20;
+        } else if (auto km = !item.keywords.empty() ? fuzzy_match_single(tok, item.keywords) : std::nullopt) {
+            total_score += km->score;
+        } else if (auto sm = !item.subtitle.empty() ? fuzzy_match_single(tok, item.subtitle) : std::nullopt) {
+            total_score += sm->score - 20;
         } else {
             return std::nullopt;
         }
     }
 
-    if (!any_tok) return MatchResult{&item, 0, {}};
-
-    std::sort(title_indices.begin(), title_indices.end());
-    title_indices.erase(std::unique(title_indices.begin(), title_indices.end()), title_indices.end());
+    if (tokens.size() > 1) {
+        std::sort(title_indices.begin(), title_indices.end());
+        title_indices.erase(std::unique(title_indices.begin(), title_indices.end()), title_indices.end());
+    }
 
     int bonus = item.frecency * (any_title ? 4 : 2);
     if (any_title) {
@@ -125,6 +129,11 @@ std::optional<MatchResult> match_item(const std::wstring& query, const Item& ite
     }
 
     return MatchResult{&item, total_score + bonus, std::move(title_indices)};
+}
+
+std::optional<MatchResult> match_item(std::wstring_view query, const Item& item) {
+    auto tokens = split_query_tokens(query);
+    return match_item_tokens(tokens, item);
 }
 
 } // namespace fire

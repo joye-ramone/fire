@@ -82,6 +82,15 @@ private:
     Item                     timer_item_;
     std::vector<MatchResult> matches_;
 
+    // Cached UI data (avoids rebuilding static vectors on every keystroke/hover)
+    std::vector<farui::TabItem>     cached_tabs_;
+    std::vector<farui::HotkeyEntry> cached_hotkeys_;
+    int                             cached_vol_pct_ = -1;
+    bool                            cached_vol_muted_ = false;
+    int                             cached_mic_muted_ = -1;
+    bool                            cached_autostart_ = false;
+    const Item*                     last_status_item_ = nullptr;
+
     // Active countdown timer state
     int64_t      timer_end_sec_ = 0;
     std::wstring timer_label_;

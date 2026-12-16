@@ -138,28 +138,35 @@ void PopupWindow::show_centered(const ViewModel& vm) {
 
 void PopupWindow::hide() {
     if (help_hwnd_) ShowWindow(help_hwnd_, SW_HIDE);
+    help_visible_ = false;
     ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
 }
 
 void PopupWindow::update_view(const ViewModel& vm) {
+    bool help_changed = (vm.show_hotkeys != vm_.show_hotkeys) ||
+                        (vm.hotkeys.size() != vm_.hotkeys.size()) ||
+                        (vm.hotkeys_title != vm_.hotkeys_title);
     vm_ = vm;
     update_size();
-    update_help_window();
-    invalidate();
+    if (help_changed || (vm_.show_hotkeys && !help_visible_)) {
+        update_help_window();
+        if (help_hwnd_ && help_visible_) InvalidateRect(help_hwnd_, nullptr, FALSE);
+    }
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void PopupWindow::invalidate() {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
-    if (help_hwnd_ && visible_ && vm_.show_hotkeys && !vm_.hotkeys.empty()) {
-        InvalidateRect(help_hwnd_, nullptr, FALSE);
-    }
 }
 
 void PopupWindow::update_help_window() {
     if (!help_hwnd_) return;
     if (!visible_ || !vm_.show_hotkeys || vm_.hotkeys.empty()) {
-        ShowWindow(help_hwnd_, SW_HIDE);
+        if (help_visible_) {
+            ShowWindow(help_hwnd_, SW_HIDE);
+            help_visible_ = false;
+        }
         return;
     }
 
@@ -167,13 +174,13 @@ void PopupWindow::update_help_window() {
     float b1 = std::round((theme_.font_size * 0.65f) * s) + 0.5f;
     float b2 = b1 + std::round(3.0f * s);
     float hrow_h = std::round((theme_.font_size + 3.0f) * s);
-    help_w_ = static_cast<int>(std::round(270.0f * s));
-    help_h_ = static_cast<int>(std::round((b2 + 8.0f * s) * 2.0f + vm_.hotkeys.size() * hrow_h));
+    int new_w = static_cast<int>(std::round(270.0f * s));
+    int new_h = static_cast<int>(std::round((b2 + 8.0f * s) * 2.0f + vm_.hotkeys.size() * hrow_h));
 
     RECT main_rc{};
     GetWindowRect(hwnd_, &main_rc);
     int gap = static_cast<int>(std::round(8.0f * s));
-    int hx = main_rc.left - help_w_ - gap;
+    int hx = main_rc.left - new_w - gap;
     int hy = main_rc.top;
 
     HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
@@ -183,8 +190,18 @@ void PopupWindow::update_help_window() {
         if (hx < mi.rcWork.left) hx = mi.rcWork.left;
     }
 
-    SetWindowPos(help_hwnd_, HWND_TOPMOST, hx, hy, help_w_, help_h_, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (help_rt_) {
+    bool geom_changed = (!help_visible_ || hx != help_x_ || hy != help_y_ || new_w != help_w_ || new_h != help_h_);
+    bool size_changed = (new_w != help_w_ || new_h != help_h_);
+    help_x_ = hx;
+    help_y_ = hy;
+    help_w_ = new_w;
+    help_h_ = new_h;
+
+    if (geom_changed) {
+        SetWindowPos(help_hwnd_, HWND_TOPMOST, hx, hy, help_w_, help_h_, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        help_visible_ = true;
+    }
+    if (size_changed && help_rt_) {
         help_rt_->Resize(D2D1::SizeU(static_cast<UINT32>(help_w_), static_cast<UINT32>(help_h_)));
     }
 }
@@ -200,18 +217,24 @@ void PopupWindow::update_size() {
 
     float b1 = std::round((theme_.font_size * 0.65f) * s) + 0.5f;
     float b2 = b1 + std::round(3.0f * s);
-    win_w_ = static_cast<int>(std::round(base_width_ * s));
+    int new_w = static_cast<int>(std::round(base_width_ * s));
     float total_h = (b2 + 8.0f * s) + input_h_ + 4.0f * s + tab_h_ + 6.0f * s +
                     rows * row_h_ + 6.0f * s + status_h_ + (b2 + 8.0f * s);
-    win_h_ = static_cast<int>(std::round(total_h));
+    int new_h = static_cast<int>(std::round(total_h));
 
-    if (visible_ && hwnd_) {
-        RECT rc{};
-        GetWindowRect(hwnd_, &rc);
-        SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, win_w_, win_h_, SWP_NOACTIVATE);
-    }
-    if (rt_) {
-        rt_->Resize(D2D1::SizeU(static_cast<UINT32>(win_w_), static_cast<UINT32>(win_h_)));
+    bool size_changed = (new_w != win_w_ || new_h != win_h_);
+    win_w_ = new_w;
+    win_h_ = new_h;
+
+    if (size_changed) {
+        if (visible_ && hwnd_) {
+            RECT rc{};
+            GetWindowRect(hwnd_, &rc);
+            SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, win_w_, win_h_, SWP_NOACTIVATE);
+        }
+        if (rt_) {
+            rt_->Resize(D2D1::SizeU(static_cast<UINT32>(win_w_), static_cast<UINT32>(win_h_)));
+        }
     }
 }
 
@@ -245,6 +268,7 @@ bool PopupWindow::init_d2d() {
     if (font_main_) {
         font_main_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         font_main_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        dwrite_factory_->CreateEllipsisTrimmingSign(font_main_.Get(), ellipsis_main_.GetAddressOf());
     }
 
     dwrite_factory_->CreateTextFormat(
@@ -254,6 +278,7 @@ bool PopupWindow::init_d2d() {
     if (font_small_) {
         font_small_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         font_small_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        dwrite_factory_->CreateEllipsisTrimmingSign(font_small_.Get(), ellipsis_small_.GetAddressOf());
     }
 
     rt_->CreateSolidColorBrush(color_from_rgb(theme_.bg),          brush_bg_.GetAddressOf());
@@ -290,6 +315,8 @@ void PopupWindow::release_d2d() {
     brush_title_.Reset();
     brush_border_.Reset();
     brush_bg_.Reset();
+    ellipsis_small_.Reset();
+    ellipsis_main_.Reset();
     font_small_.Reset();
     font_main_.Reset();
     rt_.Reset();
@@ -462,9 +489,7 @@ void PopupWindow::render() {
             if (layout) {
                 DWRITE_TRIMMING trim{};
                 trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
-                Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
-                dwrite_factory_->CreateEllipsisTrimmingSign(font_main_.Get(), ellipsis.GetAddressOf());
-                layout->SetTrimming(&trim, ellipsis.Get());
+                layout->SetTrimming(&trim, ellipsis_main_.Get());
 
                 for (int pos : row.highlights) {
                     if (pos >= 0 && pos < static_cast<int>(row.title.size())) {
@@ -549,9 +574,7 @@ void PopupWindow::render() {
         if (st_layout) {
             DWRITE_TRIMMING trim{};
             trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
-            Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
-            dwrite_factory_->CreateEllipsisTrimmingSign(font_small_.Get(), ellipsis.GetAddressOf());
-            st_layout->SetTrimming(&trim, ellipsis.Get());
+            st_layout->SetTrimming(&trim, ellipsis_small_.Get());
             rt_->DrawTextLayout(D2D1::Point2F(content_l, st_top), st_layout.Get(), brush_dim_fg_.Get());
         }
     }

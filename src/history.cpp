@@ -111,7 +111,9 @@ int64_t HistoryStore::get_last_used(const std::wstring& key) const {
 void HistoryStore::apply_to_items(std::vector<Item>& items) const {
     for (auto& item : items) {
         if (!item.target.empty()) {
-            item.frecency = compute_frecency(item_history_key(item));
+            std::wstring key = item_history_key(item);
+            item.frecency = compute_frecency(key);
+            item.last_used = get_last_used(key);
         }
     }
 }

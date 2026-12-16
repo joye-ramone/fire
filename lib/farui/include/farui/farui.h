@@ -125,6 +125,8 @@ private:
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> help_rt_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat>     font_main_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat>     font_small_;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject>   ellipsis_main_;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject>   ellipsis_small_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  brush_bg_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  brush_border_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  brush_title_;
@@ -149,8 +151,11 @@ private:
     float dpi_scale_ = 1.0f;
     int   win_w_ = 1040;
     int   win_h_ = 460;
-    int   help_w_ = 280;
-    int   help_h_ = 460;
+    int   help_w_ = 0;
+    int   help_h_ = 0;
+    bool  help_visible_ = false;
+    int   help_x_ = 0;
+    int   help_y_ = 0;
     float row_h_ = 27.0f;
     float input_h_ = 34.0f;
     float tab_h_ = 24.0f;

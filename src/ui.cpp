@@ -166,6 +166,36 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
 
     AddClipboardFormatListener(hwnd());
     add_tray_icon();
+
+    cached_tabs_.reserve(kScopeCount);
+    for (int ti = 0; ti < kScopeCount; ++ti) {
+        cached_tabs_.push_back(farui::TabItem{std::to_wstring(ti), tab_label(static_cast<ScopeFilter>(ti))});
+    }
+    cached_hotkeys_ = {
+        { L"Alt+Space",  L"Toggle Fire" },
+        { L"F1..F9",     L"Tabs 1..9" },
+        { L"F10",        L"0All tab" },
+        { L"Tab",        L"Next tab" },
+        { L"Alt+1..9",   L"Quick run" },
+        { L"Alt+A..Z",   L"Mnemonic" },
+        { L"Enter",      L"Run / Open" },
+        { L"Ctrl+Enter", L"Admin/Paste" },
+        { L"Ctrl+K",     L"Actions" },
+        { L"> cmd",      L"Shell run" },
+        { L"$ query",    L"Settings" },
+        { L"f query",    L"Everything" },
+        { L"w query",    L"Windows" },
+        { L"cb query",   L"Clipboard" },
+        { L"kill name",  L"Processes" },
+        { L"= expr",     L"Calculator" },
+        { L"C:\\...",    L"Path browse" },
+        { L"note txt",   L"Quick note" },
+        { L"timer 5m",   L"Countdown" },
+        { L"F11 / F12",  L"Reload / INI" },
+        { L"Ctrl+H",     L"Toggle help" },
+        { L"Esc",        L"Back / Hide" },
+    };
+
     reload_all();
     capture_clipboard_text();
     return true;
@@ -178,6 +208,9 @@ void LauncherWindow::reload_all() {
     clip_items_ = load_clipboard_history(get_clipboard_history_path());
     static_items_ = build_static_index(config_);
     history_.apply_to_items(static_items_);
+    for (auto& it : static_items_) {
+        it.rating_bonus = compute_rating_bonus(config_, it);
+    }
     folder_watcher_.reset(config_.tool_folders);
     everything_items_.clear();
     register_global_hotkey();
@@ -256,7 +289,11 @@ void LauncherWindow::show_popup() {
     if (folder_watcher_.poll_changed()) {
         static_items_ = build_static_index(config_);
         history_.apply_to_items(static_items_);
+        for (auto& it : static_items_) {
+            it.rating_bonus = compute_rating_bonus(config_, it);
+        }
     }
+    last_status_item_ = nullptr;
 
     query_.clear();
     scope_ = ScopeFilter::Recent;
@@ -283,6 +320,21 @@ void LauncherWindow::toggle_popup() {
 }
 
 void LauncherWindow::sync_view() {
+    // Refresh Core Audio / Autostart status only when selection enters such an item
+    const Item* sel = (!matches_.empty() && selected_ >= 0 && selected_ < static_cast<int>(matches_.size()))
+        ? matches_[selected_].item : nullptr;
+    if (sel != last_status_item_) {
+        last_status_item_ = sel;
+        if (sel && sel->target.rfind(L"sys:vol", 0) == 0) {
+            VolumeState vs = get_system_volume();
+            cached_vol_pct_ = vs.percent;
+            cached_vol_muted_ = vs.muted;
+        } else if (sel && sel->target == L"sys:micmute") {
+            cached_mic_muted_ = get_mic_mute();
+        } else if (sel && sel->target == L"sys:autostart") {
+            cached_autostart_ = is_autostart_enabled();
+        }
+    }
     win_.update_view(build_view_model());
 }
 
@@ -304,18 +356,14 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     }
     if (!matches_.empty() && selected_ >= 0 && selected_ < static_cast<int>(matches_.size())) {
         const Item* sel = matches_[selected_].item;
-        if (sel && sel->target.rfind(L"sys:vol", 0) == 0) {
-            VolumeState vs = get_system_volume();
-            if (vs.percent >= 0) {
-                vm.title = vs.muted
-                    ? (L" FIRE [VOL " + std::to_wstring(vs.percent) + L"% MUTED] ")
-                    : (L" FIRE [VOL " + std::to_wstring(vs.percent) + L"%] ");
-            }
-        } else if (sel && sel->target == L"sys:micmute") {
-            int m = get_mic_mute();
-            if (m >= 0) vm.title = (m == 1) ? L" FIRE [MIC MUTED] " : L" FIRE [MIC LIVE] ";
+        if (sel && sel->target.rfind(L"sys:vol", 0) == 0 && cached_vol_pct_ >= 0) {
+            vm.title = cached_vol_muted_
+                ? (L" FIRE [VOL " + std::to_wstring(cached_vol_pct_) + L"% MUTED] ")
+                : (L" FIRE [VOL " + std::to_wstring(cached_vol_pct_) + L"%] ");
+        } else if (sel && sel->target == L"sys:micmute" && cached_mic_muted_ >= 0) {
+            vm.title = (cached_mic_muted_ == 1) ? L" FIRE [MIC MUTED] " : L" FIRE [MIC LIVE] ";
         } else if (sel && sel->target == L"sys:autostart") {
-            vm.title = is_autostart_enabled() ? L" FIRE [AUTOSTART: ON] " : L" FIRE [AUTOSTART: OFF] ";
+            vm.title = cached_autostart_ ? L" FIRE [AUTOSTART: ON] " : L" FIRE [AUTOSTART: OFF] ";
         }
     }
 
@@ -328,10 +376,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     } else if (active_menu_idx_ >= 0 && active_menu_idx_ < static_cast<int>(config_.custom_menus.size())) {
         vm.breadcrumb = L"\u00AB Back (Esc/Bksp)   [" + config_.custom_menus[active_menu_idx_].name + L"]";
     } else {
-        vm.tabs.reserve(kScopeCount);
-        for (int ti = 0; ti < kScopeCount; ++ti) {
-            vm.tabs.push_back(farui::TabItem{std::to_wstring(ti), tab_label(static_cast<ScopeFilter>(ti))});
-        }
+        vm.tabs = cached_tabs_;
         vm.active_tab = static_cast<int>(scope_);
     }
 
@@ -385,30 +430,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
 
     vm.show_hotkeys = config_.show_hotkeys;
     vm.hotkeys_title = L" HOTKEYS ";
-    vm.hotkeys = {
-        { L"Alt+Space",  L"Toggle Fire" },
-        { L"F1..F9",     L"Tabs 1..9" },
-        { L"F10",        L"0All tab" },
-        { L"Tab",        L"Next tab" },
-        { L"Alt+1..9",   L"Quick run" },
-        { L"Alt+A..Z",   L"Mnemonic" },
-        { L"Enter",      L"Run / Open" },
-        { L"Ctrl+Enter", L"Admin/Paste" },
-        { L"Ctrl+K",     L"Actions" },
-        { L"> cmd",      L"Shell run" },
-        { L"$ query",    L"Settings" },
-        { L"f query",    L"Everything" },
-        { L"w query",    L"Windows" },
-        { L"cb query",   L"Clipboard" },
-        { L"kill name",  L"Processes" },
-        { L"= expr",     L"Calculator" },
-        { L"C:\\...",    L"Path browse" },
-        { L"note txt",   L"Quick note" },
-        { L"timer 5m",   L"Countdown" },
-        { L"F11 / F12",  L"Reload / INI" },
-        { L"Ctrl+H",     L"Toggle help" },
-        { L"Esc",        L"Back / Hide" },
-    };
+    vm.hotkeys = cached_hotkeys_;
     return vm;
 }
 
@@ -547,10 +569,13 @@ void LauncherWindow::rebuild_matches() {
         proc_items_ = enumerate_processes(config_);
     }
 
+    // Pre-split query tokens ONCE for all item loops (zero per-item wstringstream allocations)
+    auto tokens = split_query_tokens(q);
+
     if (active_menu_idx_ >= 0 && active_menu_idx_ < static_cast<int>(config_.custom_menus.size())) {
         const auto& menu = config_.custom_menus[active_menu_idx_];
         for (const auto& item : menu.items) {
-            if (auto m = match_item(q, item)) matches_.push_back(std::move(*m));
+            if (auto m = match_item_tokens(tokens, item)) matches_.push_back(std::move(*m));
         }
         std::stable_sort(matches_.begin(), matches_.end(), [](const MatchResult& a, const MatchResult& b) {
             return a.score > b.score;
@@ -565,11 +590,10 @@ void LauncherWindow::rebuild_matches() {
     if (effective_scope == ScopeFilter::Recent) {
         std::vector<std::pair<int64_t, MatchResult>> recent_hits;
         for (const auto& item : static_items_) {
-            int64_t ts = history_.get_last_used(item_history_key(item));
-            if (ts <= 0) continue;
-            if (auto m = match_item(q, item)) {
-                m->score += compute_rating_bonus(config_, item);
-                recent_hits.push_back({ts, std::move(*m)});
+            if (item.last_used <= 0) continue;
+            if (auto m = match_item_tokens(tokens, item)) {
+                m->score += item.rating_bonus;
+                recent_hits.push_back({item.last_used, std::move(*m)});
             }
         }
         if (!recent_hits.empty() || q.empty()) {
@@ -611,29 +635,26 @@ void LauncherWindow::rebuild_matches() {
 
     for (const auto& item : static_items_) {
         if (!kind_allowed(item.kind)) continue;
-        // Parameterized commands ({1} in args): match first word of query against title!
-        std::wstring match_q = q;
-        if (item.args.find(L"{1}") != std::wstring::npos) {
-            size_t sp_arg = q.find(L' ');
-            if (sp_arg != std::wstring::npos && sp_arg > 0) {
-                match_q = q.substr(0, sp_arg);
-            }
+        // Parameterized commands ({1} in args): match first token of query against title!
+        std::span<const std::wstring_view> item_tokens = tokens;
+        if (!tokens.empty() && item.args.find(L"{1}") != std::wstring::npos) {
+            item_tokens = std::span<const std::wstring_view>(tokens.data(), 1);
         }
-        if (auto m = match_item(match_q, item)) {
-            m->score += compute_rating_bonus(config_, item);
+        if (auto m = match_item_tokens(item_tokens, item)) {
+            m->score += item.rating_bonus;
             matches_.push_back(std::move(*m));
         }
     }
 
     if (kind_allowed(SourceKind::Audio)) {
         for (const auto& item : audio_items_) {
-            if (auto m = match_item(q, item)) matches_.push_back(std::move(*m));
+            if (auto m = match_item_tokens(tokens, item)) matches_.push_back(std::move(*m));
         }
     }
 
     if (kind_allowed(SourceKind::Window)) {
         for (const auto& item : window_items_) {
-            if (auto m = match_item(q, item)) {
+            if (auto m = match_item_tokens(tokens, item)) {
                 if (effective_scope == ScopeFilter::Windows || !q.empty()) {
                     m->score += 15;
                     matches_.push_back(std::move(*m));
@@ -644,7 +665,7 @@ void LauncherWindow::rebuild_matches() {
 
     if (kind_allowed(SourceKind::Clip)) {
         for (size_t ci = 0; ci < clip_items_.size(); ++ci) {
-            if (auto m = match_item(q, clip_items_[ci])) {
+            if (auto m = match_item_tokens(tokens, clip_items_[ci])) {
                 if (q.empty()) m->score = 1000 - static_cast<int>(ci);
                 matches_.push_back(std::move(*m));
             }
@@ -653,7 +674,7 @@ void LauncherWindow::rebuild_matches() {
 
     if (kind_allowed(SourceKind::Proc)) {
         for (size_t pi = 0; pi < proc_items_.size(); ++pi) {
-            if (auto m = match_item(q, proc_items_[pi])) {
+            if (auto m = match_item_tokens(tokens, proc_items_[pi])) {
                 if (q.empty()) m->score = 10000 - static_cast<int>(pi);
                 matches_.push_back(std::move(*m));
             }
@@ -663,7 +684,7 @@ void LauncherWindow::rebuild_matches() {
     if (kind_allowed(SourceKind::File)) {
         for (const auto& item : everything_items_) {
             int rbonus = compute_rating_bonus(config_, item);
-            if (auto m = match_item(q, item)) {
+            if (auto m = match_item_tokens(tokens, item)) {
                 m->score = m->score - 15 + rbonus;
                 matches_.push_back(std::move(*m));
             } else {
@@ -937,8 +958,13 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         std::wstring hkey = item_history_key(*item);
         history_.record_launch(hkey);
         int new_frec = history_.compute_frecency(hkey);
+        int64_t new_ts = history_.get_last_used(hkey);
         for (auto& si : static_items_) {
-            if (&si == item) { si.frecency = new_frec; break; }
+            if (&si == item) {
+                si.frecency = new_frec;
+                si.last_used = new_ts;
+                break;
+            }
         }
     }
 
@@ -956,6 +982,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
     SpecialAction act = execute_item(exec_copy, ctrl_mod, config_.volume_step);
     switch (act) {
         case SpecialAction::KeepOpen:
+            last_status_item_ = nullptr; // force fresh volume/mic/autostart read
             if (exec_copy.kind == SourceKind::Audio) {
                 audio_items_ = enumerate_audio_outputs();
                 rebuild_matches();

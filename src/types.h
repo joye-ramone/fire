@@ -67,6 +67,8 @@ struct Item {
     SourceKind   kind = SourceKind::App;
     wchar_t      hotkey = 0; // optional Far-style single-key mnemonic
     int          frecency = 0;
+    int          rating_bonus = 0; // precomputed from [ratings]
+    int64_t      last_used = 0;    // precomputed from fire_history.tsv
     uintptr_t    hwnd_val = 0; // for SourceKind::Window
     uint32_t     pid = 0;      // for SourceKind::Proc
 };
