@@ -113,6 +113,15 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
             else if (!right_btn) run_selected(ctrl);
         }
     };
+    cb.on_row_hover = [this](int row_in_view) {
+        int idx = scroll_top_ + row_in_view;
+        if (idx >= 0 && idx < static_cast<int>(matches_.size()) && idx != selected_) {
+            selected_ = idx;
+            sync_view();
+        } else {
+            win_.invalidate();
+        }
+    };
     cb.on_wheel = [this](int delta) {
         if (delta < 0) on_keydown(VK_DOWN, false, true);
         else if (delta > 0) on_keydown(VK_UP, false, true);

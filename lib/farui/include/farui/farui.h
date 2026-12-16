@@ -70,6 +70,7 @@ struct Callbacks {
     std::function<void(WPARAM, bool, bool)>             on_keydown;
     std::function<void(int)>                            on_tab_click;
     std::function<void(int, bool, bool)>                on_row_click; // (row_in_view, right_btn, ctrl)
+    std::function<void(int)>                            on_row_hover; // (row_in_view)
     std::function<void(int)>                            on_wheel;
     std::function<void()>                               on_focus_lost;
     std::function<bool(UINT, WPARAM, LPARAM, LRESULT&)> on_message;
@@ -155,6 +156,10 @@ private:
     float tab_h_ = 24.0f;
     float status_h_ = 24.0f;
     std::vector<D2D1_RECT_F> tab_rects_;
+    int   hovered_row_ = -1;
+    int   hovered_tab_ = -1;
+    POINT last_mouse_pt_{-1, -1};
+    bool  tracking_mouse_ = false;
 };
 
 } // namespace farui

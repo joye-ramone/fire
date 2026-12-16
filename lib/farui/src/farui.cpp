@@ -94,6 +94,10 @@ void PopupWindow::configure(const Theme& theme, int width, int max_visible) {
 
 void PopupWindow::show_centered(const ViewModel& vm) {
     vm_ = vm;
+    hovered_row_ = -1;
+    hovered_tab_ = -1;
+    last_mouse_pt_ = {-1, -1};
+    tracking_mouse_ = false;
 
     POINT cursor{};
     GetCursorPos(&cursor);
@@ -394,6 +398,9 @@ void PopupWindow::render() {
 
                 if (active) {
                     rt_->FillRectangle(trc, brush_sel_bg_.Get());
+                } else if (ti == hovered_tab_) {
+                    rt_->DrawRectangle(D2D1::RectF(trc.left + 0.5f, trc.top + 0.5f, trc.right - 0.5f, trc.bottom - 0.5f),
+                                       brush_prompt_.Get(), 1.0f);
                 }
                 if (tl) {
                     rt_->DrawTextLayout(D2D1::Point2F(std::round(tx + hpad), tab_top), tl.Get(),
@@ -428,6 +435,13 @@ void PopupWindow::render() {
 
         if (is_sel) {
             rt_->FillRectangle(D2D1::RectF(b2 + 2.0f, ry, w - b2 - 2.0f, ry + row_h_), brush_sel_bg_.Get());
+        }
+        if (i == hovered_row_) {
+            // Crisp cyan frame + left accent bar indicating the row under the mouse cursor
+            rt_->DrawRectangle(D2D1::RectF(b2 + 2.5f, ry + 0.5f, w - b2 - 2.5f, ry + row_h_ - 0.5f),
+                               brush_prompt_.Get(), 1.0f);
+            rt_->FillRectangle(D2D1::RectF(b2 + 2.0f, ry, b2 + 2.0f + std::round(3.0f * s), ry + row_h_),
+                               brush_match_.Get());
         }
 
         if (row.mnemonic != 0 && font_main_) {
@@ -715,6 +729,67 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_MOUSEWHEEL:
             if (cb_.on_wheel) cb_.on_wheel(GET_WHEEL_DELTA_WPARAM(wp));
+            return 0;
+
+        case WM_MOUSEMOVE: {
+            int x = GET_X_LPARAM(lp);
+            int y = GET_Y_LPARAM(lp);
+            // Ignore synthetic WM_MOUSEMOVE when cursor hasn't actually moved
+            if (x == last_mouse_pt_.x && y == last_mouse_pt_.y) return 0;
+            last_mouse_pt_ = {x, y};
+
+            if (!tracking_mouse_) {
+                TRACKMOUSEEVENT tme{};
+                tme.cbSize = sizeof(tme);
+                tme.dwFlags = TME_LEAVE;
+                tme.hwndTrack = hwnd_;
+                TrackMouseEvent(&tme);
+                tracking_mouse_ = true;
+            }
+
+            int new_tab = -1;
+            if (vm_.breadcrumb.empty()) {
+                for (size_t ti = 0; ti < tab_rects_.size(); ++ti) {
+                    const auto& r = tab_rects_[ti];
+                    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+                        new_tab = static_cast<int>(ti);
+                        break;
+                    }
+                }
+            }
+
+            int new_row = -1;
+            float b1 = std::round((theme_.font_size * 0.65f) * dpi_scale_) + 0.5f;
+            float b2 = b1 + std::round(3.0f * dpi_scale_);
+            float list_top = b2 + 8.0f * dpi_scale_ + input_h_ + 4.0f * dpi_scale_ + tab_h_ + 6.0f * dpi_scale_;
+            if (new_tab < 0 && y >= list_top) {
+                int row = static_cast<int>((y - list_top) / row_h_);
+                if (row >= 0 && row < static_cast<int>(vm_.visible_rows.size())) {
+                    new_row = row;
+                }
+            }
+
+            SetCursor(LoadCursorW(nullptr, (new_tab >= 0 || new_row >= 0) ? IDC_HAND : IDC_ARROW));
+
+            bool changed = (new_tab != hovered_tab_ || new_row != hovered_row_);
+            hovered_tab_ = new_tab;
+            hovered_row_ = new_row;
+
+            if (new_row >= 0 && cb_.on_row_hover) {
+                cb_.on_row_hover(new_row);
+            } else if (changed) {
+                invalidate();
+            }
+            return 0;
+        }
+
+        case WM_MOUSELEAVE:
+            tracking_mouse_ = false;
+            if (hovered_row_ != -1 || hovered_tab_ != -1) {
+                hovered_row_ = -1;
+                hovered_tab_ = -1;
+                invalidate();
+            }
             return 0;
 
         case WM_LBUTTONDOWN:
