@@ -107,6 +107,20 @@ std::wstring build_everything_query(const std::wstring& raw_q, int filter_idx) {
     return std::wstring(pfx) + raw_q;
 }
 
+std::wstring icon_key_for_item(const Item& it) {
+    if (it.kind == SourceKind::Clip || it.kind == SourceKind::Calc || it.kind == SourceKind::Snippet) {
+        return L"";
+    }
+    if (it.kind == SourceKind::Proc) {
+        return it.workdir; // full exe path
+    }
+    if (it.target.empty()) return L"";
+    if (it.target.rfind(L"ms-settings:", 0) == 0) return L"ms-settings:";
+    if (it.target.rfind(L"http://", 0) == 0 || it.target.rfind(L"https://", 0) == 0) return L"https://";
+    if (it.target.rfind(L"fire:", 0) == 0) return L"fire:";
+    return it.target;
+}
+
 // Compacts a long Windows path in the middle using "\...\" while preserving
 // the drive/leading folder and trailing parent/filename segments.
 std::wstring compact_middle_path(const std::wstring& path, size_t max_chars) {
@@ -258,8 +272,8 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
         if (scope_ == ScopeFilter::Procs) start_async_procs();
         selected_ = 0;
         scroll_top_ = 0;
-        rebuild_matches();
         trigger_everything_if_needed();
+        rebuild_matches();
         sync_view();
     };
     cb.on_row_click = [this](int row_in_view, bool right_btn, bool ctrl) {
@@ -347,7 +361,9 @@ void LauncherWindow::rebuild_cached_tabs() {
     cached_hotkeys_.push_back({ L"C:\\...",    L"Path browse" });
     cached_hotkeys_.push_back({ L"note txt",   L"Quick note" });
     cached_hotkeys_.push_back({ L"timer 5m",   L"Countdown" });
-    cached_hotkeys_.push_back({ L"F11 / F12",  L"Reload / INI" });
+    cached_hotkeys_.push_back({ L"F11",        L"Reload Index" });
+    cached_hotkeys_.push_back({ L"F12",        L"Fire Settings" });
+    cached_hotkeys_.push_back({ L"Shift+F12",  L"Edit fire.ini" });
     cached_hotkeys_.push_back({ L"Ctrl+H / I", L"Help / Info" });
     cached_hotkeys_.push_back({ L"Esc",        L"Back / Hide" });
 }
@@ -361,6 +377,7 @@ void LauncherWindow::reload_all() {
     everything_items_.clear();
     everything_query_.clear();
     pending_everything_query_.clear();
+    everything_total_ = 0;
     everything_available_ = config_.enable_everything && is_everything_available();
     if (!everything_active() && scope_ == ScopeFilter::Files) {
         scope_ = ScopeFilter::Recent;
@@ -498,8 +515,8 @@ void LauncherWindow::remove_tray_icon() {
 void LauncherWindow::show_tray_menu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kCmdTrayOpen,     L"Open Fire");
-    AppendMenuW(menu, MF_STRING, kCmdTraySettings, L"Fire Settings...");
-    AppendMenuW(menu, MF_STRING, kCmdTrayConfig,   L"Edit fire.ini (F12)");
+    AppendMenuW(menu, MF_STRING, kCmdTraySettings, L"Fire Settings (F12)");
+    AppendMenuW(menu, MF_STRING, kCmdTrayConfig,   L"Edit fire.ini (Shift+F12)");
     AppendMenuW(menu, MF_STRING, kCmdTrayReload,   L"Reload Index (F11)");
     UINT auto_flags = MF_STRING | (is_autostart_enabled() ? MF_CHECKED : MF_UNCHECKED);
     AppendMenuW(menu, auto_flags, kCmdTrayAutostart, L"Start with Windows");
@@ -549,6 +566,7 @@ void LauncherWindow::show_popup() {
     everything_items_.clear();
     everything_query_.clear();
     pending_everything_query_.clear();
+    everything_total_ = 0;
     window_items_ = enumerate_open_windows(hwnd(), config_);
     proc_items_.clear();
     selected_ = 0;
@@ -628,23 +646,17 @@ void LauncherWindow::sync_view() {
         current_icon_ptr_ = nullptr;
         current_icon_id_ = 0;
         pending_icon_path_.clear();
-        if (config_.show_selected_icon && sel && !sel->target.empty() &&
-            sel->kind != SourceKind::Window && sel->kind != SourceKind::Clip &&
-            sel->kind != SourceKind::Proc && sel->kind != SourceKind::Calc &&
-            sel->kind != SourceKind::Snippet) {
-            // Share one cached icon key for all ms-settings:* URIs and all web URLs
-            std::wstring icon_key = sel->target;
-            if (icon_key.rfind(L"ms-settings:", 0) == 0) icon_key = L"ms-settings:";
-            else if (icon_key.rfind(L"http://", 0) == 0 || icon_key.rfind(L"https://", 0) == 0) icon_key = L"https://";
-            else if (icon_key.rfind(L"fire:", 0) == 0) icon_key = L"fire:";
-
-            auto it = icon_cache_.find(icon_key);
-            if (it != icon_cache_.end()) {
-                current_icon_ptr_ = &it->second.pixels;
-                current_icon_id_ = it->second.id;
-            } else {
-                pending_icon_path_ = icon_key;
-                SetTimer(hwnd(), kTimerIconDebounce, 40, nullptr);
+        if (config_.show_selected_icon && sel) {
+            std::wstring icon_key = icon_key_for_item(*sel);
+            if (!icon_key.empty()) {
+                auto it = icon_cache_.find(icon_key);
+                if (it != icon_cache_.end()) {
+                    current_icon_ptr_ = &it->second.pixels;
+                    current_icon_id_ = it->second.id;
+                } else {
+                    pending_icon_path_ = icon_key;
+                    SetTimer(hwnd(), kTimerIconDebounce, 40, nullptr);
+                }
             }
         }
     }
@@ -687,8 +699,17 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     }
 
     vm.query = query_;
-    vm.counter = std::to_wstring(matches_.size()) + L"/" +
-                 std::to_wstring(static_items_.size() + everything_items_.size());
+    if (scope_ == ScopeFilter::Files && !is_live_path_query(query_) && !is_shell) {
+        if (query_.empty()) {
+            vm.counter.clear();
+        } else {
+            uint32_t tot = std::max<uint32_t>(everything_total_, static_cast<uint32_t>(matches_.size()));
+            vm.counter = std::to_wstring(matches_.size()) + L"/" + std::to_wstring(tot);
+        }
+    } else {
+        vm.counter = std::to_wstring(matches_.size()) + L"/" +
+                     std::to_wstring(static_items_.size() + everything_items_.size());
+    }
 
     if (action_mode_) {
         vm.breadcrumb = L"\u00AB Back (Esc)   Actions for: " + action_target_.title;
@@ -713,6 +734,8 @@ farui::ViewModel LauncherWindow::build_view_model() const {
             if ((it.kind == SourceKind::Tool || it.kind == SourceKind::Repo ||
                  (it.kind == SourceKind::File && !live_path)) && !it.target.empty()) {
                 row.detail = compact_middle_path(it.target, max_path_chars);
+            } else if (it.kind == SourceKind::Proc && !it.workdir.empty()) {
+                row.detail = compact_middle_path(it.workdir, max_path_chars);
             }
             row.tag = item_tag(it);
             row.highlights = m.matched_indices;
@@ -747,6 +770,8 @@ farui::ViewModel LauncherWindow::build_view_model() const {
                 vm.status_text = sel->subtitle + L"   (Enter: Copy  Ctrl+Enter: Paste)";
             } else if (sel->kind == SourceKind::Repo) {
                 vm.status_text = sel->target + L"   (Enter: Explorer  Ctrl+Enter: Terminal)";
+            } else if (sel->kind == SourceKind::Proc) {
+                vm.status_text = sel->workdir.empty() ? sel->target : sel->workdir;
             } else {
                 vm.status_text = sel->target;
                 if (!sel->args.empty()) vm.status_text += L" " + sel->args;
@@ -754,10 +779,27 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         }
     }
 
-    if (scope_ == ScopeFilter::Files && !action_mode_ && active_menu_idx_ < 0) {
-        vm.hints_text = L" Enter:Open  Ctrl+F:Filter  Ctrl+O:Open Everything  Ctrl+K:Actions  F1..F10:Tabs  Esc:Close ";
+    if (action_mode_) {
+        vm.hints_text = L" Enter:Apply  Esc/Bksp:Back ";
+    } else if (active_menu_idx_ >= 0) {
+        vm.hints_text = L" Enter:Run  Ctrl+Enter:Admin  Ctrl+K:Actions  Esc/Bksp:Back ";
+    } else if (is_live_path_query(query_)) {
+        vm.hints_text = L" Enter:Open/Browse  Ctrl+Enter:Terminal  Esc:Clear ";
+    } else if (scope_ == ScopeFilter::Files) {
+        vm.hints_text = L" Enter:Open  Ctrl+F:Filter  Ctrl+O:Open Everything  Ctrl+K:Actions  Esc:Close ";
+    } else if (scope_ == ScopeFilter::Procs) {
+        vm.hints_text = L" Enter:Kill Process  F11:Refresh  Esc:Close ";
+    } else if (scope_ == ScopeFilter::Clip) {
+        vm.hints_text = L" Enter:Copy  Ctrl+Enter:Paste  Esc:Close ";
+    } else if (scope_ == ScopeFilter::Windows) {
+        vm.hints_text = L" Enter:Switch Window  Esc:Close ";
+    } else if (scope_ == ScopeFilter::Tools) {
+        vm.hints_text = L" Enter:Run/Open  Ctrl+Enter:Admin/Terminal  Ctrl+K:Actions  Esc:Close ";
+    } else if (scope_ == ScopeFilter::Settings || scope_ == ScopeFilter::System ||
+               scope_ == ScopeFilter::Audio || scope_ == ScopeFilter::Tile) {
+        vm.hints_text = L" Enter:Open/Apply  Esc:Back ";
     } else {
-        vm.hints_text = L" Enter:Run  Ctrl+K:Actions  Ctrl+H:Hotkeys  Alt+1..9:Quick  F1..F10:Tabs  F11:Reload  F12:Config  Esc:Close ";
+        vm.hints_text = L" Enter:Run  Ctrl+Enter:Admin  Ctrl+K:Actions  F12:Settings  Esc:Close ";
     }
 
     vm.show_hotkeys = config_.show_hotkeys;
@@ -1051,9 +1093,9 @@ void LauncherWindow::rebuild_matches() {
         }
     }
 
-    if (kind_allowed(SourceKind::File)) {
+    if (kind_allowed(SourceKind::File) && !q.empty()) {
         std::wstring expected_ev = build_everything_query(q, scope_ == ScopeFilter::Files ? everything_filter_idx_ : 0);
-        bool fresh_reply = (!q.empty() && everything_query_ == expected_ev);
+        bool fresh_reply = (everything_query_ == expected_ev);
         for (size_t ei = 0; ei < everything_items_.size(); ++ei) {
             const auto& item = everything_items_[ei];
             int rbonus = compute_rating_bonus(config_, item);
@@ -1098,6 +1140,7 @@ void LauncherWindow::trigger_everything_if_needed() {
         everything_items_.clear();
         everything_query_.clear();
         pending_everything_query_.clear();
+        everything_total_ = 0;
         return;
     }
 
@@ -1503,8 +1546,8 @@ void LauncherWindow::on_char(wchar_t ch) {
     if (confirm_dialog_.open) return;
     if (ch < 32 || ch == 127) return;
     query_.push_back(ch);
-    rebuild_matches();
     trigger_everything_if_needed();
+    rebuild_matches();
     sync_view();
 }
 
@@ -1579,7 +1622,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
         case VK_ESCAPE:
             if (!query_.empty()) {
                 query_.clear();
-                everything_items_.clear();
+                trigger_everything_if_needed();
                 rebuild_matches();
                 sync_view();
             } else if (action_mode_) {
@@ -1683,7 +1726,10 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
         }
 
         case VK_F11: reload_all(); return;
-        case VK_F12: open_config(); return;
+        case VK_F12:
+            if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) open_config();
+            else open_settings_dialog();
+            return;
 
         case VK_BACK:
             if (!query_.empty()) {
@@ -1693,8 +1739,8 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 } else {
                     query_.pop_back();
                 }
-                rebuild_matches();
                 trigger_everything_if_needed();
+                rebuild_matches();
                 sync_view();
             } else if (action_mode_) {
                 close_quick_actions();
@@ -1713,7 +1759,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
         default:
             if (ctrl && vk == 'U') {
                 query_.clear();
-                everything_items_.clear();
+                trigger_everything_if_needed();
                 rebuild_matches();
                 sync_view();
             } else if (ctrl && vk == 'F' && scope_ == ScopeFilter::Files && everything_active()) {
@@ -1724,8 +1770,9 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 everything_items_.clear();
                 everything_query_.clear();
                 pending_everything_query_.clear();
-                rebuild_matches();
+                everything_total_ = 0;
                 trigger_everything_if_needed();
+                rebuild_matches();
                 sync_view();
             } else if (ctrl && vk == 'O' && scope_ == ScopeFilter::Files && everything_active()) {
                 std::wstring ev_q = query_.empty()
@@ -1768,8 +1815,8 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                         }
                     }
                     CloseClipboard();
-                    rebuild_matches();
                     trigger_everything_if_needed();
+                    rebuild_matches();
                     sync_view();
                 }
             }
@@ -1860,11 +1907,7 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             auto [it, _] = icon_cache_.insert_or_assign(p, CachedIcon{id, std::move(px)});
             if (is_visible() && !matches_.empty() && selected_ >= 0 &&
                 selected_ < static_cast<int>(matches_.size()) && matches_[selected_].item) {
-                std::wstring cur_key = matches_[selected_].item->target;
-                if (cur_key.rfind(L"ms-settings:", 0) == 0) cur_key = L"ms-settings:";
-                else if (cur_key.rfind(L"http://", 0) == 0 || cur_key.rfind(L"https://", 0) == 0) cur_key = L"https://";
-                else if (cur_key.rfind(L"fire:", 0) == 0) cur_key = L"fire:";
-                if (cur_key == p) {
+                if (icon_key_for_item(*matches_[selected_].item) == p) {
                     current_icon_ptr_ = &it->second.pixels;
                     current_icon_id_ = it->second.id;
                     sync_view();
@@ -1937,7 +1980,7 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
                              ((scope_ == ScopeFilter::Files) ||
                               (query_.size() >= 2 && (query_[0] == L'f' || query_[0] == L'F') && query_[1] == L' '));
                 if (in_ev && !query_.empty() && !pending_everything_query_.empty()) {
-                    everything_items_ = parse_everything_reply(cds, config_);
+                    everything_items_ = parse_everything_reply(cds, config_, &everything_total_);
                     everything_query_ = pending_everything_query_;
                     rebuild_matches();
                     sync_view();

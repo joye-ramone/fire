@@ -55,9 +55,23 @@ private:
     uint32_t               initial_hotkey_vk_ = VK_SPACE;
     bool                   recording_hotkey_ = false;
     farui::Rect            hotkey_rect_{};
+
+    std::vector<std::wstring> fonts_;
+    int                       font_idx_ = 0;
+    int                       initial_font_idx_ = 0;
+    int                       font_size_ = 18;
+    int                       initial_font_size_ = 18;
+    farui::Rect               font_prev_rc_{};
+    farui::Rect               font_next_rc_{};
+    farui::Rect               font_box_rc_{};
+    farui::Rect               size_dec_rc_{};
+    farui::Rect               size_inc_rc_{};
+    farui::Rect               size_box_rc_{};
+
     std::vector<CheckItem> checks_;
 
-    // Focus index: 0..3 = theme radios, 4 = activation hotkey, 5..5+N-1 = checkboxes, 5+N..7+N = Save/Edit/Cancel buttons
+    // Focus index: 0..3 = theme radios, 4 = activation hotkey, 5 = font name, 6 = font size,
+    // 7..7+N-1 = checkboxes, 7+N..9+N = Save/Edit/Cancel buttons
     int         focus_idx_ = 0;
     farui::Rect close_rc_{};
     bool        close_hovered_ = false;

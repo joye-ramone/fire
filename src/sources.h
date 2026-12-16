@@ -49,7 +49,7 @@ bool is_everything_available();
 bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results);
 
 // Parses a WM_COPYDATA reply from Everything into File Items (filtered by config.exclude_patterns).
-std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config);
+std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config, uint32_t* out_total = nullptr);
 
 // Opens/activates the Voidtools Everything GUI window, optionally pre-filled with `search_query`.
 bool open_everything_window(const std::wstring& search_query);

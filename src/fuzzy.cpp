@@ -150,6 +150,26 @@ std::optional<FuzzyScore> fuzzy_match(std::wstring_view query, std::wstring_view
     return FuzzyScore{total_score, std::move(all_indices)};
 }
 
+// Returns true if `tok` matches a whole space/punctuation-delimited word (or word prefix >= 3 chars) in `text`.
+static bool is_keyword_word_hit(std::wstring_view tok, std::wstring_view text) {
+    if (tok.empty() || text.empty()) return false;
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && !iswalnum(text[i])) ++i;
+        size_t start = i;
+        while (i < text.size() && iswalnum(text[i])) ++i;
+        size_t len = i - start;
+        if (len >= tok.size()) {
+            bool match = true;
+            for (size_t k = 0; k < tok.size(); ++k) {
+                if (towlower(text[start + k]) != towlower(tok[k])) { match = false; break; }
+            }
+            if (match && (len == tok.size() || tok.size() >= 3)) return true;
+        }
+    }
+    return false;
+}
+
 std::optional<MatchResult> match_item_tokens(std::span<const std::wstring_view> tokens, const Item& item) {
     if (tokens.empty()) {
         int base = item.frecency * 5;
@@ -168,7 +188,7 @@ std::optional<MatchResult> match_item_tokens(std::span<const std::wstring_view> 
             total_score += fm->score + 100;
             title_indices.insert(title_indices.end(), fm->indices.begin(), fm->indices.end());
         } else if (auto km = !item.keywords.empty() ? fuzzy_match_single(tok, item.keywords) : std::nullopt) {
-            total_score += km->score;
+            total_score += km->score + (is_keyword_word_hit(tok, item.keywords) ? 75 : 0);
         } else if (auto sm = !item.subtitle.empty() ? fuzzy_match_single(tok, item.subtitle) : std::nullopt) {
             total_score += sm->score - 20;
         } else if (auto tm = typo_match_single(tok, item.title)) {

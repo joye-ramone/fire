@@ -32,6 +32,10 @@ private:
         float        used_pct = 0.0f;
     };
     std::vector<DiskInfo> disks_;
+    std::wstring          host_name_;
+    std::wstring          user_name_;
+    std::wstring          display_info_;
+    bool                  static_info_init_ = false;
 };
 
 // Extracts a 32x32 premultiplied BGRA icon for a filesystem path (.exe, .lnk, folder, file).

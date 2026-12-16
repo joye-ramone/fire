@@ -1,6 +1,7 @@
 #include "sysinfo.h"
 
 #include <windows.h>
+#include <psapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
@@ -40,6 +41,39 @@ std::wstring get_kb_layout_code() {
 } // namespace
 
 void SysInfoSampler::refresh_disks() {
+    if (!static_info_init_) {
+        static_info_init_ = true;
+        wchar_t hbuf[128]{};
+        DWORD hlen = static_cast<DWORD>(std::size(hbuf));
+        if (GetComputerNameW(hbuf, &hlen) && hlen > 0) host_name_.assign(hbuf, hlen);
+
+        wchar_t ubuf[128]{};
+        DWORD ulen = static_cast<DWORD>(std::size(ubuf));
+        if (GetUserNameW(ubuf, &ulen) && ulen > 1) user_name_.assign(ubuf, ulen - 1);
+
+        HANDLE tok = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+            TOKEN_ELEVATION elev{};
+            DWORD cb = 0;
+            if (GetTokenInformation(tok, TokenElevation, &elev, sizeof(elev), &cb) && elev.TokenIsElevated) {
+                user_name_ += L" [Adm]";
+            }
+            CloseHandle(tok);
+        }
+    }
+
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) && dm.dmPelsWidth > 0) {
+        wchar_t dbuf[48]{};
+        if (dm.dmDisplayFrequency > 1) {
+            swprintf_s(dbuf, L"%lux%lu %luHz", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency);
+        } else {
+            swprintf_s(dbuf, L"%lux%lu", dm.dmPelsWidth, dm.dmPelsHeight);
+        }
+        display_info_ = dbuf;
+    }
+
     disks_.clear();
     DWORD mask = GetLogicalDrives();
     for (int i = 0; i < 26 && disks_.size() < 3; ++i) {
@@ -90,7 +124,11 @@ std::vector<farui::InfoRow> SysInfoSampler::sample(const VolumeState& vol,
                                                    int64_t timer_rem_sec,
                                                    const std::wstring& timer_lbl) {
     std::vector<farui::InfoRow> rows;
-    rows.reserve(12);
+    rows.reserve(20);
+
+    // 0. Host & User
+    if (!host_name_.empty()) rows.push_back({ L"Host", host_name_, -1.0f });
+    if (!user_name_.empty()) rows.push_back({ L"User", user_name_, -1.0f });
 
     // 1. Live Clock & Date
     auto now = std::time(nullptr);
@@ -120,6 +158,22 @@ std::vector<farui::InfoRow> SysInfoSampler::sample(const VolumeState& vol,
         rows.push_back({ L"RAM", rambuf, static_cast<float>(ms.dwMemoryLoad) });
     }
 
+    // 3b. Commit Charge & Running Processes/Threads (single fast kernel call)
+    PERFORMANCE_INFORMATION pi{};
+    pi.cb = sizeof(pi);
+    if (GetPerformanceInfo(&pi, sizeof(pi)) && pi.CommitLimit > 0) {
+        double used_gb = (static_cast<double>(pi.CommitTotal) * pi.PageSize) / (1024.0 * 1024.0 * 1024.0);
+        double lim_gb  = (static_cast<double>(pi.CommitLimit) * pi.PageSize) / (1024.0 * 1024.0 * 1024.0);
+        float pct = std::clamp(static_cast<float>(100.0 * pi.CommitTotal / pi.CommitLimit), 0.0f, 100.0f);
+        wchar_t cbuf[48]{};
+        swprintf_s(cbuf, L"%.1f/%.0f GB", used_gb, lim_gb);
+        rows.push_back({ L"Commit", cbuf, pct });
+
+        wchar_t pbuf[48]{};
+        swprintf_s(pbuf, L"%lu / %.1fk thr", pi.ProcessCount, pi.ThreadCount / 1000.0);
+        rows.push_back({ L"Procs", pbuf, -1.0f });
+    }
+
     // 4. Uptime
     uint64_t up_sec = GetTickCount64() / 1000;
     uint64_t days = up_sec / 86400;
@@ -144,8 +198,18 @@ std::vector<farui::InfoRow> SysInfoSampler::sample(const VolumeState& vol,
         rows.push_back({ L"Mic", mic_muted == 1 ? L"MUTED" : L"LIVE", -1.0f });
     }
 
-    // 7. Keyboard Layout
+    // 7. Display, Keyboard Layout & Fire RAM
+    if (!display_info_.empty()) {
+        rows.push_back({ L"Display", display_info_, -1.0f });
+    }
     rows.push_back({ L"Layout", get_kb_layout_code(), -1.0f });
+
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+        wchar_t fbuf[32]{};
+        swprintf_s(fbuf, L"%.1f MB", pmc.WorkingSetSize / (1024.0 * 1024.0));
+        rows.push_back({ L"Fire", fbuf, -1.0f });
+    }
 
     // 8. Battery (laptops only)
     SYSTEM_POWER_STATUS sps{};
@@ -284,6 +348,58 @@ std::optional<farui::IconPixels> extract_icon_bgra(const std::wstring& path) {
             auto res = hicon_to_bgra(ico);
             DestroyIcon(ico);
             return res;
+        }
+        return std::nullopt;
+    }
+
+    // 1b. Open Window (hwnd:<uintptr>) -> WM_GETICON / class icon / process exe icon
+    if (path.rfind(L"hwnd:", 0) == 0) {
+        HWND hw = nullptr;
+        try {
+            hw = reinterpret_cast<HWND>(static_cast<uintptr_t>(std::stoull(path.substr(5))));
+        } catch (...) {
+            return std::nullopt;
+        }
+        if (!hw || !IsWindow(hw)) return std::nullopt;
+
+        auto query_win_icon = [&](WPARAM icon_type) -> HICON {
+            DWORD_PTR res = 0;
+            if (SendMessageTimeoutW(hw, WM_GETICON, icon_type, 0,
+                                    SMTO_ABORTIFHUNG, 50, &res) && res) {
+                return reinterpret_cast<HICON>(res);
+            }
+            return nullptr;
+        };
+
+        HICON ico = query_win_icon(ICON_BIG);
+        if (!ico) ico = query_win_icon(ICON_SMALL2);
+        if (!ico) ico = query_win_icon(ICON_SMALL);
+        if (!ico) ico = reinterpret_cast<HICON>(GetClassLongPtrW(hw, GCLP_HICON));
+        if (!ico) ico = reinterpret_cast<HICON>(GetClassLongPtrW(hw, GCLP_HICONSM));
+        if (ico) {
+            // Owned by target window/class — do NOT DestroyIcon!
+            return hicon_to_bgra(ico);
+        }
+
+        // Fallback: extract icon from the window's owning process executable
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hw, &pid);
+        if (pid) {
+            HANDLE hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hproc) {
+                wchar_t exe_buf[MAX_PATH * 2]{};
+                DWORD len = static_cast<DWORD>(std::size(exe_buf));
+                bool ok = QueryFullProcessImageNameW(hproc, 0, exe_buf, &len) && len > 0;
+                CloseHandle(hproc);
+                if (ok) {
+                    SHFILEINFOW sfi{};
+                    if (SHGetFileInfoW(exe_buf, 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) && sfi.hIcon) {
+                        auto res = hicon_to_bgra(sfi.hIcon);
+                        DestroyIcon(sfi.hIcon);
+                        return res;
+                    }
+                }
+            }
         }
         return std::nullopt;
     }

@@ -79,71 +79,76 @@ void add_windows_settings(std::vector<Item>& out, const AppConfig& config) {
     };
 
     static constexpr SettingDef kSettings[] = {
-        { L"Settings: System",                L"ms-settings:system",                 L"system windows" },
-        { L"Settings: Display",               L"ms-settings:display",                L"monitor screen resolution scaling refresh hdr" },
-        { L"Settings: Sound",                 L"ms-settings:sound",                  L"audio volume speakers microphone output input" },
-        { L"Settings: Volume Mixer",          L"ms-settings:apps-volume",            L"audio sound mixer per app" },
-        { L"Settings: Notifications",         L"ms-settings:notifications",          L"alerts banners toast dnd" },
-        { L"Settings: Power & Battery",       L"ms-settings:powersleep",             L"sleep hibernate battery screen timeout" },
-        { L"Settings: Storage",               L"ms-settings:storagesense",           L"disk space cleanup drives" },
-        { L"Settings: Multitasking",          L"ms-settings:multitasking",           L"snap windows alt tab virtual desktop" },
-        { L"Settings: Clipboard",             L"ms-settings:clipboard",              L"copy paste history" },
-        { L"Settings: Remote Desktop",        L"ms-settings:remotedesktop",          L"rdp mstsc" },
-        { L"Settings: About PC",              L"ms-settings:about",                  L"specs cpu ram version rename pc" },
+        { L"Settings: System",                L"ms-settings:system",                 L"system windows settings pc config" },
+        { L"Settings: Display",               L"ms-settings:display",                L"monitor screen resolution scaling dpi refresh rate hz hdr brightness night light dual multi" },
+        { L"Settings: Sound",                 L"ms-settings:sound",                  L"audio volume speakers headphones microphone mic output input playback recording" },
+        { L"Settings: Volume Mixer",          L"ms-settings:apps-volume",            L"audio sound mixer per app volume mute" },
+        { L"Settings: Notifications",         L"ms-settings:notifications",          L"alerts banners toast dnd do not disturb focus" },
+        { L"Settings: Power & Battery",       L"ms-settings:powersleep",             L"sleep hibernate battery screen timeout turn off lid power plan" },
+        { L"Settings: Storage",               L"ms-settings:storagesense",           L"disk space cleanup temp free space drives full storage" },
+        { L"Settings: Multitasking",          L"ms-settings:multitasking",           L"snap windows alt tab virtual desktop split" },
+        { L"Settings: Clipboard",             L"ms-settings:clipboard",              L"copy paste history sync" },
+        { L"Settings: Remote Desktop",        L"ms-settings:remotedesktop",          L"rdp mstsc remote connect" },
+        { L"Settings: About PC",              L"ms-settings:about",                  L"specs cpu ram version build os rename pc computer name hardware" },
 
-        { L"Settings: Bluetooth & Devices",   L"ms-settings:bluetooth",              L"bt headphones pair devices" },
-        { L"Settings: Printers & Scanners",   L"ms-settings:printers",               L"print scan" },
-        { L"Settings: Mouse",                 L"ms-settings:mousetouchpad",          L"pointer cursor speed scroll" },
-        { L"Settings: Touchpad",              L"ms-settings:devices-touchpad",       L"trackpad gestures" },
-        { L"Settings: Typing & Keyboard",     L"ms-settings:typing",                 L"keyboard spellcheck" },
-        { L"Settings: USB",                   L"ms-settings:usb",                    L"ports devices" },
+        { L"Settings: Bluetooth & Devices",   L"ms-settings:bluetooth",              L"bt wireless headphones earbuds mouse pair connect devices" },
+        { L"Settings: Printers & Scanners",   L"ms-settings:printers",               L"print scan fax queue" },
+        { L"Settings: Mouse",                 L"ms-settings:mousetouchpad",          L"pointer cursor speed sensitivity scroll wheel buttons" },
+        { L"Settings: Touchpad",              L"ms-settings:devices-touchpad",       L"trackpad gestures tap scroll" },
+        { L"Settings: Typing & Keyboard",     L"ms-settings:typing",                 L"keyboard spellcheck autocorrect touch" },
+        { L"Settings: USB",                   L"ms-settings:usb",                    L"ports devices thunderbolt" },
 
-        { L"Settings: Network & Internet",    L"ms-settings:network",                L"internet connection" },
-        { L"Settings: Wi-Fi",                 L"ms-settings:network-wifi",           L"wireless wlan ssid" },
-        { L"Settings: Ethernet",              L"ms-settings:network-ethernet",       L"lan cable ip dns" },
-        { L"Settings: VPN",                   L"ms-settings:network-vpn",            L"tunnel proxy" },
-        { L"Settings: Proxy",                 L"ms-settings:network-proxy",          L"http socks" },
-        { L"Settings: Advanced Network",      L"ms-settings:network-advancedsettings", L"adapters reset firewall" },
+        { L"Settings: Network & Internet",    L"ms-settings:network",                L"internet connection status wifi ethernet ip dns" },
+        { L"Settings: Wi-Fi",                 L"ms-settings:network-wifi",           L"wifi wireless wlan ssid password hotspot network" },
+        { L"Settings: Ethernet",              L"ms-settings:network-ethernet",       L"lan cable wired ip address dns dhcp mac" },
+        { L"Settings: VPN",                   L"ms-settings:network-vpn",            L"tunnel proxy wireguard openvpn" },
+        { L"Settings: Proxy",                 L"ms-settings:network-proxy",          L"http socks pac server network" },
+        { L"Settings: Advanced Network",      L"ms-settings:network-advancedsettings", L"adapters reset firewall sharing network" },
 
-        { L"Settings: Personalization",       L"ms-settings:personalization",        L"appearance look theme" },
-        { L"Settings: Background Wallpaper",  L"ms-settings:personalization-background", L"desktop image" },
-        { L"Settings: Colors & Dark Mode",    L"ms-settings:colors",                 L"dark light accent transparency" },
-        { L"Settings: Themes",                L"ms-settings:themes",                 L"sounds cursor" },
-        { L"Settings: Lock Screen",           L"ms-settings:lockscreen",             L"login wallpaper" },
-        { L"Settings: Start Menu",            L"ms-settings:personalization-start",  L"pins folders" },
-        { L"Settings: Taskbar",               L"ms-settings:taskbar",                L"tray icons autohide alignment" },
-        { L"Settings: Fonts",                 L"ms-settings:fonts",                  L"typeface monospace" },
+        { L"Settings: Personalization",       L"ms-settings:personalization",        L"appearance look theme style desktop" },
+        { L"Settings: Background Wallpaper",  L"ms-settings:personalization-background", L"desktop image photo picture wallpaper" },
+        { L"Settings: Colors & Dark Mode",    L"ms-settings:colors",                 L"dark light mode theme accent transparency night" },
+        { L"Settings: Themes",                L"ms-settings:themes",                 L"sounds cursor icon desktop theme" },
+        { L"Settings: Lock Screen",           L"ms-settings:lockscreen",             L"login wallpaper screensaver timeout" },
+        { L"Settings: Start Menu",            L"ms-settings:personalization-start",  L"pins folders recommendations" },
+        { L"Settings: Taskbar",               L"ms-settings:taskbar",                L"tray icons autohide alignment clock search" },
+        { L"Settings: Fonts",                 L"ms-settings:fonts",                  L"typeface monospace install font" },
 
-        { L"Settings: Installed Apps",        L"ms-settings:appsfeatures",           L"uninstall programs remove software" },
-        { L"Settings: Default Apps",          L"ms-settings:defaultapps",            L"browser file associations" },
-        { L"Settings: Startup Apps",          L"ms-settings:startupapps",            L"boot autostart login" },
-        { L"Settings: Optional Features",     L"ms-settings:optionalfeatures",       L"openssh wsl features" },
+        { L"Settings: Installed Apps",        L"ms-settings:appsfeatures",           L"uninstall remove delete app apps programs software add remove bloatware" },
+        { L"Settings: Default Apps",          L"ms-settings:defaultapps",            L"browser file associations open with extensions" },
+        { L"Settings: Startup Apps",          L"ms-settings:startupapps",            L"boot autostart login autorun startup" },
+        { L"Settings: Optional Features",     L"ms-settings:optionalfeatures",       L"openssh wsl hyper-v features install" },
 
-        { L"Settings: Accounts",              L"ms-settings:yourinfo",               L"user profile microsoft" },
-        { L"Settings: Sign-in Options",       L"ms-settings:signinoptions",          L"pin password hello fingerprint" },
+        { L"Settings: Accounts",              L"ms-settings:yourinfo",               L"user profile microsoft local account avatar" },
+        { L"Settings: Sign-in Options",       L"ms-settings:signinoptions",          L"pin password hello fingerprint face lock login security" },
 
-        { L"Settings: Date & Time",           L"ms-settings:dateandtime",            L"clock timezone sync" },
-        { L"Settings: Language & Region",     L"ms-settings:regionlanguage",         L"keyboard layout locale" },
-        { L"Settings: Gaming / Game Mode",    L"ms-settings:gaming-gamemode",        L"xbox fps" },
+        { L"Settings: Date & Time",           L"ms-settings:dateandtime",            L"clock timezone time zone sync ntp calendar" },
+        { L"Settings: Language & Region",     L"ms-settings:regionlanguage",         L"keyboard layout input method locale currency format" },
+        { L"Settings: Gaming / Game Mode",    L"ms-settings:gaming-gamemode",        L"xbox fps gamebar performance" },
 
-        { L"Settings: Privacy & Security",    L"ms-settings:privacy",                L"permissions camera mic" },
-        { L"Settings: Windows Security",      L"ms-settings:windowsdefender",        L"antivirus defender firewall" },
-        { L"Settings: For Developers",        L"ms-settings:developers",             L"developer mode sudo symlink" },
-        { L"Settings: Windows Update",        L"ms-settings:windowsupdate",          L"patch upgrade restart" },
-        { L"Settings: Recovery",              L"ms-settings:recovery",               L"reset troubleshoot safe mode" },
-        { L"Settings: Activation",            L"ms-settings:activation",             L"license key product" },
+        { L"Settings: Privacy & Security",    L"ms-settings:privacy",                L"permissions camera webcam mic microphone location telemetry" },
+        { L"Settings: Windows Security",      L"ms-settings:windowsdefender",        L"antivirus defender firewall virus threat scan protection" },
+        { L"Settings: For Developers",        L"ms-settings:developers",             L"developer mode sudo symlink powershell execution policy" },
+        { L"Settings: Windows Update",        L"ms-settings:windowsupdate",          L"patch upgrade update check restart" },
+        { L"Settings: Recovery",              L"ms-settings:recovery",               L"reset reinstall factory troubleshoot safe mode uefi bios" },
+        { L"Settings: Activation",            L"ms-settings:activation",             L"license key product serial windows" },
 
         // Classic Control Panel & Admin MMC tools
-        { L"Control Panel",                   L"control.exe",                        L"classic settings cpl" },
-        { L"Control: Network Adapters",       L"ncpa.cpl",                           L"ethernet wifi ip dns adapter" },
-        { L"Control: Programs & Features",    L"appwiz.cpl",                         L"uninstall classic software" },
-        { L"Control: Sound (Classic)",        L"mmsys.cpl",                          L"audio playback recording devices" },
-        { L"Control: System Properties",      L"sysdm.cpl",                          L"computer name domain env" },
-        { L"Admin: Event Viewer",             L"eventvwr.msc",                       L"logs crash errors" },
-        { L"Admin: Task Scheduler",           L"taskschd.msc",                       L"cron jobs startup" },
-        { L"Admin: Computer Management",      L"compmgmt.msc",                       L"users groups disks" },
-        { L"Admin: Performance Monitor",      L"perfmon.msc",                        L"cpu memory stats" },
-        { L"Admin: Group Policy Editor",      L"gpedit.msc",                         L"policy gpo" },
+        { L"Control Panel",                   L"control.exe",                        L"classic settings cpl control" },
+        { L"Control: Network Adapters",       L"ncpa.cpl",                           L"ethernet wifi ip dns adapter nic ipv4" },
+        { L"Control: Programs & Features",    L"appwiz.cpl",                         L"uninstall remove delete classic software programs add remove" },
+        { L"Control: Sound (Classic)",        L"mmsys.cpl",                          L"audio playback recording devices speakers mic" },
+        { L"Control: System Properties",      L"sysdm.cpl",                          L"computer name domain env environment variables path pagefile" },
+        { L"Admin: Event Viewer",             L"eventvwr.msc",                       L"logs crash errors system events diagnostics" },
+        { L"Admin: Task Scheduler",           L"taskschd.msc",                       L"cron schedule jobs startup automation" },
+        { L"Admin: Computer Management",      L"compmgmt.msc",                       L"users groups disks services shares" },
+        { L"Admin: Performance Monitor",      L"perfmon.msc",                        L"cpu memory stats counters" },
+        { L"Admin: Group Policy Editor",      L"gpedit.msc",                         L"policy gpo local policy" },
+        { L"Admin: Windows Firewall",         L"wf.msc",                             L"firewall ports inbound outbound rules security" },
+        { L"Admin: Resource Monitor",         L"resmon.exe",                         L"cpu ram disk network handles monitor" },
+        { L"Admin: System Information",       L"msinfo32.exe",                       L"specs hardware bios motherboard cpu ram" },
+        { L"Admin: Disk Cleanup",             L"cleanmgr.exe",                       L"temp free space clean disk storage" },
+        { L"Admin: System Configuration",     L"msconfig.exe",                       L"boot safe mode startup services" },
     };
 
     for (const auto& s : kSettings) {
@@ -167,26 +172,26 @@ void add_system_actions(std::vector<Item>& out, const AppConfig& config) {
     };
 
     static constexpr SysDef kSys[] = {
-        { L"System: Volume Up",          L"sys:volup",    L"audio sound louder increase vol" },
-        { L"System: Volume Down",        L"sys:voldown",  L"audio sound quieter decrease vol" },
-        { L"System: Volume Mute/Unmute", L"sys:volmute",  L"audio sound silence toggle vol" },
-        { L"System: Mic Mute/Unmute",    L"sys:micmute",  L"microphone audio voice talk silence toggle" },
-        { L"System: Lock PC",            L"sys:lock",     L"lock screen workstation" },
-        { L"System: Sleep PC",           L"sys:sleep",    L"suspend standby" },
-        { L"System: Sign Out",           L"sys:signout",  L"logoff logout" },
-        { L"System: Restart PC",         L"sys:restart",  L"reboot" },
-        { L"System: Shut Down PC",       L"sys:shutdown", L"power off halt" },
-        { L"System: Empty Recycle Bin",   L"sys:emptybin",  L"trash clean delete" },
-        { L"System: Start Fire on Login", L"sys:autostart",    L"autostart boot startup login" },
-        { L"Fire Settings (Dialog)",      L"fire:settings_ui", L"fire config options theme dialog preferences" },
-        { L"Tile: Left Half",             L"tile:left",     L"window snap align half left" },
-        { L"Tile: Right Half",            L"tile:right",    L"window snap align half right" },
-        { L"Tile: Top Half",              L"tile:top",      L"window snap align half top" },
-        { L"Tile: Bottom Half",           L"tile:bottom",   L"window snap align half bottom" },
-        { L"Tile: Center 75%",            L"tile:center",   L"window snap align center" },
-        { L"Tile: Maximize / Restore",    L"tile:max",      L"window snap fullscreen zoom" },
-        { L"Tile: Next Monitor",          L"tile:nextmon",  L"window move screen display monitor" },
-        { L"Tile: Toggle Always On Top",  L"tile:topmost",  L"window pin float stay on top" },
+        { L"System: Volume Up",          L"sys:volup",    L"audio sound louder increase raise vol speaker" },
+        { L"System: Volume Down",        L"sys:voldown",  L"audio sound quieter decrease lower vol speaker" },
+        { L"System: Volume Mute/Unmute", L"sys:volmute",  L"audio sound silence quiet toggle vol speaker" },
+        { L"System: Mic Mute/Unmute",    L"sys:micmute",  L"microphone mic audio voice talk silence toggle" },
+        { L"System: Lock PC",            L"sys:lock",     L"lock screen workstation away afk" },
+        { L"System: Sleep PC",           L"sys:sleep",    L"suspend standby hibernate sleep" },
+        { L"System: Sign Out",           L"sys:signout",  L"logoff logout signout switch user" },
+        { L"System: Restart PC",         L"sys:restart",  L"reboot restart reset pc computer" },
+        { L"System: Shut Down PC",       L"sys:shutdown", L"shutdown shut down power off turn off halt" },
+        { L"System: Empty Recycle Bin",   L"sys:emptybin",  L"trash garbage bin clean delete empty clear" },
+        { L"System: Start Fire on Login", L"sys:autostart",    L"autostart boot startup login autorun" },
+        { L"Fire Settings",               L"fire:settings_ui", L"fire config options theme hotkey dialog preferences settings" },
+        { L"Tile: Left Half",             L"tile:left",     L"window snap align split move half left" },
+        { L"Tile: Right Half",            L"tile:right",    L"window snap align split move half right" },
+        { L"Tile: Top Half",              L"tile:top",      L"window snap align split move half top" },
+        { L"Tile: Bottom Half",           L"tile:bottom",   L"window snap align split move half bottom" },
+        { L"Tile: Center 75%",            L"tile:center",   L"window snap align center resize middle" },
+        { L"Tile: Maximize / Restore",    L"tile:max",      L"window snap fullscreen zoom maximize restore" },
+        { L"Tile: Next Monitor",          L"tile:nextmon",  L"window move screen display monitor swap" },
+        { L"Tile: Toggle Always On Top",  L"tile:topmost",  L"window pin float stay on top topmost" },
     };
 
     for (const auto& s : kSys) {
@@ -715,6 +720,46 @@ BOOL CALLBACK enum_windows_cb(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
+// Enriches user [commands] (and built-in Windows tools) with rich search synonyms
+// so queries like "env", "partitions", "drivers", "registry", "daemons", "rdp" hit reliably.
+void enrich_builtin_keywords(Item& item) {
+    struct SynonymEntry {
+        const wchar_t* match;
+        const wchar_t* synonyms;
+    };
+    static constexpr SynonymEntry kDict[] = {
+        { L"wt.exe",                    L"terminal console shell cli bash prompt" },
+        { L"taskmgr.exe",               L"processes cpu ram memory performance kill monitor tasks" },
+        { L"cmd.exe",                   L"command prompt dos bat shell terminal console" },
+        { L"powershell.exe",            L"ps1 shell terminal script pwsh" },
+        { L"pwsh.exe",                  L"powershell ps1 shell terminal script" },
+        { L"notepad.exe",               L"text editor notes scratch pad" },
+        { L"regedit.exe",               L"registry editor keys hkey hklm hkcu" },
+        { L"devmgmt.msc",               L"device manager hardware drivers usb pci gpu audio" },
+        { L"services.msc",              L"services daemons background stop start restart" },
+        { L"diskmgmt.msc",              L"disk management partitions format drive letter volume shrink extend ssd hdd" },
+        { L"editenvironmentvariables",  L"env path system variables environment" },
+        { L"sysdm.cpl",                 L"system properties computer name domain env path variables" },
+        { L"mstsc.exe",                 L"rdp remote desktop connect" },
+        { L"explorer.exe",              L"file manager files folders" },
+        { L"calc.exe",                  L"calculator math" },
+        { L"mspaint.exe",               L"paint draw image edit" },
+        { L"snippingtool.exe",          L"screenshot capture snip screen" },
+        { L"fire:config",               L"ini settings edit config fire.ini" },
+        { L"fire:reload",               L"refresh rescan index reload" },
+        { L"fire:exit",                 L"quit close stop exit" },
+    };
+
+    std::wstring hay = to_lower_str(item.target + L" " + item.args);
+    for (const auto& e : kDict) {
+        if (hay.find(e.match) != std::wstring::npos) {
+            if (!item.keywords.empty()) item.keywords.push_back(L' ');
+            item.keywords += e.synonyms;
+            break;
+        }
+    }
+}
+
 } // namespace
 
 std::vector<Item> build_static_index(const AppConfig& config) {
@@ -766,9 +811,10 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     }
 
     // 1. Custom commands & Snippets/Generators
-    for (const auto& c : config.custom_items) {
+    for (auto c : config.custom_items) {
+        enrich_builtin_keywords(c);
         if (!is_excluded(config, c)) {
-            items.push_back(c);
+            items.push_back(std::move(c));
         }
     }
     add_snippets_and_generators(items, config);
@@ -827,6 +873,7 @@ std::vector<Item> enumerate_processes(const AppConfig& config) {
     DWORD self_pid = GetCurrentProcessId();
     struct ProcRow {
         std::wstring name;
+        std::wstring exe_path;
         DWORD        pid;
         size_t       mem_mb;
     };
@@ -838,15 +885,24 @@ std::vector<Item> enumerate_processes(const AppConfig& config) {
         do {
             if (pe.th32ProcessID == 0 || pe.th32ProcessID == 4 || pe.th32ProcessID == self_pid) continue;
             size_t mem_mb = 0;
+            std::wstring exe_path;
             HANDLE hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pe.th32ProcessID);
+            if (!hproc) {
+                hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            }
             if (hproc) {
                 PROCESS_MEMORY_COUNTERS pmc{};
                 if (GetProcessMemoryInfo(hproc, &pmc, sizeof(pmc))) {
                     mem_mb = pmc.WorkingSetSize / (1024 * 1024);
                 }
+                wchar_t path_buf[MAX_PATH * 2]{};
+                DWORD path_len = static_cast<DWORD>(std::size(path_buf));
+                if (QueryFullProcessImageNameW(hproc, 0, path_buf, &path_len) && path_len > 0) {
+                    exe_path.assign(path_buf, path_len);
+                }
                 CloseHandle(hproc);
             }
-            rows.push_back(ProcRow{pe.szExeFile, pe.th32ProcessID, mem_mb});
+            rows.push_back(ProcRow{pe.szExeFile, std::move(exe_path), pe.th32ProcessID, mem_mb});
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
@@ -861,8 +917,9 @@ std::vector<Item> enumerate_processes(const AppConfig& config) {
         Item item;
         item.title = r.name + L"  [" + std::to_wstring(r.mem_mb) + L" MB · PID " + std::to_wstring(r.pid) + L"]";
         item.target = L"Kill PID " + std::to_wstring(r.pid) + L" (" + r.name + L")";
-        item.subtitle = item.target;
-        item.keywords = L"kill proc " + r.name;
+        item.workdir = r.exe_path;
+        item.subtitle = r.exe_path.empty() ? item.target : r.exe_path;
+        item.keywords = L"kill proc " + r.name + (r.exe_path.empty() ? L"" : (L" " + r.exe_path));
         item.kind = SourceKind::Proc;
         item.pid = r.pid;
         if (!is_excluded(config, item)) {
@@ -1027,13 +1084,15 @@ bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_
     return ok != 0;
 }
 
-std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config) {
+std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config, uint32_t* out_total) {
+    if (out_total) *out_total = 0;
     std::vector<Item> results;
     if (!cds || cds->dwData != kEverythingReplyId || !cds->lpData) return results;
     if (cds->cbData < sizeof(EverythingIpcListW)) return results;
 
     const auto* base = static_cast<const uint8_t*>(cds->lpData);
     const auto* list = reinterpret_cast<const EverythingIpcListW*>(base);
+    if (out_total) *out_total = list->totitems;
 
     DWORD count = list->numitems;
     if (count > static_cast<DWORD>(config.everything_max)) {

@@ -243,6 +243,9 @@ void PopupWindow::update_info_panel() {
     }
     int iw = static_cast<int>(std::round(280.0f * s));
     int ih = static_cast<int>(std::round((b2 + 8.0f * s) * 2.0f + rows_h));
+    if (help_win_.is_visible()) {
+        ih = std::max(ih, help_win_.height());
+    }
 
     RECT main_rc{};
     GetWindowRect(main_win_.hwnd(), &main_rc);

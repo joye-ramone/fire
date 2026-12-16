@@ -9,7 +9,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 ### 3-Panel Far Cockpit (`HOTKEYS` · `FIRE` · `SYSINFO`)
 ![Fire 3-Panel Cockpit](docs/fire-main.png)
 
-### Interactive Settings Dialog (`Ctrl+,` or tray menu)
+### Interactive Settings Dialog (`F12` / `Ctrl+,` or tray menu)
 ![Fire Settings Dialog](docs/fire-settings-dialog.png)
 
 ### Everything File & Folder Search (`F9` · `Ctrl+F` Filters · `Ctrl+O` Open Everything)
@@ -35,15 +35,15 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 | `2Commands` | `F2` | `[commands]` (supports `{1}` args & `;;` multi-launch), `[snippets]`, UUID/timestamp generators, `[menu:*]` submenus |
 | `3Tools` | `F3` | Watched `[folders]` (0% idle CPU change detection), `[repos]`, `~/.ssh/config`, Quick Folders & Drives (with inline `\...\` compact paths) |
 | `4Apps` | `F4` | Start Menu (`.lnk`/`.exe`), Windows `App Paths` registry, and UWP / Microsoft Store apps |
-| `5Win` | `F5` | Live open window switcher (`w <query>`) |
-| `6Settings` | `F6` | `ms-settings:*`, classic `.cpl`/`.msc` tools, Core Audio Volume/Mic/Output Switcher, Window Tiling, Power & Autostart (`$ <query>`) |
+| `5Win` | `F5` | Live open window switcher (`w <query>`) with async 32×32 window icons |
+| `6Settings` | `F6` | `ms-settings:*`, classic `.cpl`/`.msc` tools, Core Audio Volume/Mic/Output Switcher, Window Tiling, Power & Autostart (`$ <query>`, with natural-language synonym dictionary: `uninstall`, `remove app`, `dark mode`, `firewall`, `partitions`, `env`, etc.) |
 | `7Clip` | `F7` | Persistent clipboard history (`fire_clipboard.tsv`, last 50 clips; `cb <query>`) |
-| `8Procs` | `F8` | Async live process list sorted by RAM (`kill <name>`; `Enter` prompts confirmation & terminates) |
-| `9Everything` | `F9` | Voidtools Everything IPC search (`f <query>`, zero SDK DLLs, `<File>`/`<Folder>` tags, `Ctrl+F` filter cycling across 9 groups, `Ctrl+O` to open Everything with current query; auto-hidden if Everything is not running) |
+| `8Procs` | `F8` | Async live process list sorted by RAM with full `.exe` paths & icons (`kill <name>`; `Enter` prompts confirmation & terminates) |
+| `9Everything` | `F9` | Voidtools Everything IPC search (`f <query>`, zero SDK DLLs, `<File>`/`<Folder>` tags, live `shown/total` count, `Ctrl+F` filter cycling across 9 groups, `Ctrl+O` to open Everything with current query; auto-hidden if Everything is not running) |
 
 Plus:
-- **3-Panel Far Cockpit:** Left `HOTKEYS` cheat sheet (`Ctrl+H`) · Center `FIRE` with unified 2-line + 32×32 async icon status bar and inline `\...\` compact paths · Right `SYSINFO` panel (`Ctrl+I` — live CPU/RAM bars, Disk free, Uptime, Clock, Audio/Mic, Keyboard Layout, Battery, Timer; 0% CPU when hidden).
-- **Interactive Settings Dialog (`Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, and 2-column source/panel checkboxes saved in a single batch write to `fire.ini`.
+- **3-Panel Far Cockpit:** Left `HOTKEYS` cheat sheet (`Ctrl+H`) · Center `FIRE` with unified 2-line + 32×32 async icon status bar, context-aware bottom hints, and inline `\...\` compact paths · Right `SYSINFO` panel (`Ctrl+I` — `Host`, `User`, live `CPU`/`RAM`/`Commit` bars, `Procs`, `Disk` free, `Display`, `Uptime`, `Clock`, `Audio`/`Mic`, `Layout`, `Fire` RAM, `Battery`, `Timer`; 0% CPU when hidden).
+- **Interactive Settings Dialog (`F12` / `Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, live TrueType monospace **Main Font & Size** picker, and 2-column source/panel checkboxes saved in a single batch write to `fire.ini`.
 - **Navigation Stack:** Drilling into `<Menu>` submenus or `Ctrl+K` Quick Actions and pressing `Esc` / `Backspace` restores your exact previous tab, query, selected row, and scroll offset.
 - **Window Tiling (`Window Tiling »` / `tile ...`):** Acts on the previously active window — *Left/Right/Top/Bottom Half*, *Center 75%*, *Maximize/Restore*, *Next Monitor*, *Toggle Always On Top*.
 - **Confirmation Dialogs:** Far-style `Yes / No` modal before destructive actions (*Restart*, *Shut Down*, *Sign Out*, *Empty Recycle Bin*, *Kill Process*).
@@ -60,11 +60,11 @@ Plus:
 - `Alt + <letter>` — Instant mnemonic launch for custom commands
 - `Enter` / `Ctrl + Enter` — Run / Run as Administrator (or Direct Paste on Clip/Snippet; Terminal on Repo/Path)
 - `Ctrl + K` (or right-click) — Quick Actions on selected item
-- `Ctrl + ,` — Open Fire Settings Dialog
+- `F12` / `Ctrl + ,` — Open Fire Settings Dialog · `Shift + F12` — Edit `fire.ini`
 - `Ctrl + F` / `Ctrl + O` *(on `9Everything` tab)* — Cycle Everything filter / Open Everything window with current query
 - `Ctrl + H` / `Ctrl + I` — Toggle left `HOTKEYS` / right `SYSINFO` panels
 - `> <cmd>` — Run shell command · `g / gh / yt / cpp <query>` — Web search
-- `F11` — Reload config & index · `F12` — Edit `fire.ini` · `Esc` — Back / Clear / Hide
+- `F11` — Reload config & index · `Esc` — Back / Clear / Hide
 
 ---
 

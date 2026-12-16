@@ -97,6 +97,7 @@ private:
     std::vector<Item>        everything_items_;
     std::wstring             everything_query_;
     std::wstring             pending_everything_query_;
+    uint32_t                 everything_total_ = 0;
     int                      everything_filter_idx_ = 0; // 0=All, 1=Files, 2=Folders, 3..8=Groups
     bool                     everything_available_ = false;
     Item                     shell_item_;
