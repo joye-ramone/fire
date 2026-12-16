@@ -647,7 +647,7 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     }
     add_snippets_and_generators(items, config);
 
-    // 2. Custom tool folders ([folders], e.g. F:\tools), Repos ([repos]), SSH, Quick Folders
+    // 2. Custom tool folders ([folders]), Repos ([repos]), SSH, Quick Folders
     for (const auto& dir : config.tool_folders) {
         scan_tool_folder(dir, items, config);
     }

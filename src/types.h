@@ -11,7 +11,7 @@ enum class SourceKind {
     App,
     Setting,
     Custom,
-    Tool,     // Indexed from [folders] (e.g. F:\tools)
+    Tool,     // Indexed from [folders] (e.g. C:\tools)
     File,     // Everything IPC
     Window,   // Open top-level window switcher
     Clip,     // Clipboard history
@@ -123,8 +123,8 @@ struct AppConfig {
 
     std::vector<std::wstring> exclude_patterns;
     std::vector<RatingRule>   rating_rules; // [ratings] pattern = +/-score
-    std::vector<std::wstring> tool_folders; // e.g. F:\tools
-    std::vector<std::wstring> repo_folders; // e.g. E:\repos
+    std::vector<std::wstring> tool_folders; // e.g. C:\tools
+    std::vector<std::wstring> repo_folders; // e.g. C:\repos
     std::vector<WebSearchDef> web_searches;
     std::vector<Item>         custom_items;
     std::vector<Item>         snippets;     // [snippets]
