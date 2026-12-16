@@ -3,12 +3,14 @@
 #include "farui/farui.h"
 #include "history.h"
 #include "sources.h"
+#include "sysinfo.h"
 #include "types.h"
 #include <windows.h>
 #include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace fire {
@@ -54,6 +56,8 @@ private:
     void start_async_index();
     void start_async_procs();
     void start_async_path(const std::wstring& path_q);
+    void start_async_icon(const std::wstring& path);
+    void refresh_sysinfo();
     void capture_clipboard_text();
     void open_quick_actions();
     void close_quick_actions();
@@ -126,6 +130,22 @@ private:
     std::vector<Item> pending_static_items_;
     std::vector<Item> pending_proc_items_;
     std::vector<Item> pending_path_items_;
+
+    // Right-side SysInfo + async 32x32 selected-item icon cache
+    SysInfoSampler                 sysinfo_;
+    std::vector<farui::InfoRow>    cached_sysinfo_rows_;
+    struct CachedIcon {
+        uint64_t          id = 0;
+        farui::IconPixels pixels;
+    };
+    std::unordered_map<std::wstring, CachedIcon> icon_cache_;
+    uint64_t                       next_icon_id_ = 1;
+    uint64_t                       icon_gen_ = 0;
+    std::wstring                   pending_icon_path_;
+    std::wstring                   ready_icon_path_;
+    farui::IconPixels              ready_icon_pixels_;
+    const farui::IconPixels*       current_icon_ptr_ = nullptr;
+    uint64_t                       current_icon_id_ = 0;
 };
 
 } // namespace fire

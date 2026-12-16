@@ -123,6 +123,8 @@ struct AppConfig {
     bool         enable_bookmarks  = true;
     bool         enable_everything = true;
     bool         show_hotkeys      = true;
+    bool         show_sysinfo      = true;
+    bool         show_selected_icon = true;
     int          everything_max    = 25;
     int          everything_min_len = 2;
     int          volume_step       = 5;

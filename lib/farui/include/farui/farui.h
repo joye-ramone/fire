@@ -45,6 +45,18 @@ struct HotkeyEntry {
     std::wstring desc;
 };
 
+struct InfoRow {
+    std::wstring label;       // left column (e.g. "CPU", "RAM", "C:")
+    std::wstring value;       // right text (e.g. "38%", "14.2/32 GB")
+    float        bar_pct = -1.0f; // 0..100 draws a retro progress bar, <0 hides bar
+};
+
+struct IconPixels {
+    int                  width = 0;
+    int                  height = 0;
+    std::vector<uint8_t> bgra; // premultiplied BGRA32
+};
+
 struct ViewModel {
     std::wstring             title;         // centered top border cutout
     std::wstring             query;         // input bar text
@@ -63,6 +75,13 @@ struct ViewModel {
     bool                     show_hotkeys = false;
     std::wstring             hotkeys_title = L" HOTKEYS ";
     std::vector<HotkeyEntry> hotkeys;
+    bool                     show_sysinfo = false;
+    std::wstring             sysinfo_title = L" SYSINFO ";
+    std::vector<InfoRow>     sysinfo_rows;
+    std::wstring             preview_title;
+    std::wstring             preview_sub;
+    const IconPixels*        preview_icon = nullptr; // optional 32x32 BGRA icon
+    uint64_t                 preview_icon_id = 0;    // changes when icon bitmap changes
 };
 
 struct Callbacks {
@@ -91,6 +110,7 @@ public:
     void hide();
     void update_view(const ViewModel& vm);
     void invalidate();
+    void invalidate_sysinfo();
 
     HWND hwnd() const { return hwnd_; }
     bool is_visible() const { return visible_; }
@@ -98,20 +118,24 @@ public:
 private:
     static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK help_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    static LRESULT CALLBACK info_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle_message(UINT msg, WPARAM wp, LPARAM lp);
 
     bool init_d2d();
     void release_d2d();
     void update_size();
     void update_help_window();
+    void update_info_window();
     void render();
     void render_help();
+    void render_info();
 
     static D2D1_COLOR_F color_from_rgb(uint32_t rgb, float a = 1.0f);
 
     HINSTANCE    hinst_ = nullptr;
     HWND         hwnd_ = nullptr;
     HWND         help_hwnd_ = nullptr;
+    HWND         info_hwnd_ = nullptr;
     bool         visible_ = false;
     Theme        theme_;
     int          base_width_ = 1040;
@@ -124,6 +148,7 @@ private:
     Microsoft::WRL::ComPtr<IDWriteFactory>        dwrite_factory_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> help_rt_;
+    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> info_rt_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat>     font_main_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat>     font_small_;
     Microsoft::WRL::ComPtr<IDWriteInlineObject>   ellipsis_main_;
@@ -148,6 +173,17 @@ private:
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_key_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_desc_;
 
+    // Right-side SysInfo window brushes & cached icon bitmap
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_bg_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_border_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_title_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_label_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_val_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_bar_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  ibrush_dim_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap>           info_icon_bmp_;
+    uint64_t                                      info_icon_bmp_id_ = 0;
+
     // Cached layout metrics
     float dpi_scale_ = 1.0f;
     int   win_w_ = 1040;
@@ -157,6 +193,11 @@ private:
     bool  help_visible_ = false;
     int   help_x_ = 0;
     int   help_y_ = 0;
+    int   info_w_ = 0;
+    int   info_h_ = 0;
+    bool  info_visible_ = false;
+    int   info_x_ = 0;
+    int   info_y_ = 0;
     float row_h_ = 27.0f;
     float input_h_ = 34.0f;
     float tab_h_ = 24.0f;

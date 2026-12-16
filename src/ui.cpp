@@ -24,9 +24,12 @@ constexpr UINT    kMsgShowPopup      = WM_APP + 11;
 constexpr UINT    kMsgIndexReady     = WM_APP + 12;
 constexpr UINT    kMsgPathReady      = WM_APP + 13;
 constexpr UINT    kMsgProcsReady     = WM_APP + 14;
+constexpr UINT    kMsgIconReady      = WM_APP + 15;
 constexpr UINT    kTimerEverything   = 101;
 constexpr UINT    kTimerCountdown    = 102;
 constexpr UINT    kTimerPathBrowse   = 103;
+constexpr UINT    kTimerSysInfo      = 104;
+constexpr UINT    kTimerIconDebounce = 105;
 constexpr int     kScopeCount        = 10;
 
 constexpr UINT kCmdTrayOpen      = 2001;
@@ -200,7 +203,7 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
         { L"note txt",   L"Quick note" },
         { L"timer 5m",   L"Countdown" },
         { L"F11 / F12",  L"Reload / INI" },
-        { L"Ctrl+H",     L"Toggle help" },
+        { L"Ctrl+H / I", L"Help / Info" },
         { L"Esc",        L"Back / Hide" },
     };
 
@@ -362,6 +365,8 @@ void LauncherWindow::show_popup() {
         start_async_index(); // non-blocking background refresh
     }
     last_status_item_ = nullptr;
+    current_icon_ptr_ = nullptr;
+    current_icon_id_ = 0;
 
     query_.clear();
     scope_ = ScopeFilter::Recent;
@@ -374,13 +379,52 @@ void LauncherWindow::show_popup() {
     selected_ = 0;
     scroll_top_ = 0;
     rebuild_matches();
+
+    if (config_.show_sysinfo) {
+        sysinfo_.refresh_disks();
+        refresh_sysinfo();
+        SetTimer(hwnd(), kTimerSysInfo, 1000, nullptr);
+    }
     win_.show_centered(build_view_model());
+    sync_view();
 }
 
 void LauncherWindow::hide_popup() {
     KillTimer(hwnd(), kTimerEverything);
     KillTimer(hwnd(), kTimerPathBrowse);
+    KillTimer(hwnd(), kTimerSysInfo);
+    KillTimer(hwnd(), kTimerIconDebounce);
     win_.hide();
+}
+
+void LauncherWindow::refresh_sysinfo() {
+    VolumeState vs = get_system_volume();
+    cached_vol_pct_ = vs.percent;
+    cached_vol_muted_ = vs.muted;
+    cached_mic_muted_ = get_mic_mute();
+    int64_t rem = (timer_end_sec_ > 0) ? std::max<int64_t>(0, timer_end_sec_ - now_epoch_sec()) : 0;
+    cached_sysinfo_rows_ = sysinfo_.sample(vs, cached_mic_muted_, rem, timer_label_);
+}
+
+void LauncherWindow::start_async_icon(const std::wstring& path) {
+    uint64_t gen = ++icon_gen_;
+    HWND target_hwnd = hwnd();
+    auto alive = alive_;
+
+    std::thread([this, gen, p = path, target_hwnd, alive]() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        auto px = extract_icon_bgra(p);
+        CoUninitialize();
+
+        if (!alive->load() || !px) return;
+        {
+            std::lock_guard<std::mutex> lock(async_mtx_);
+            if (gen != icon_gen_) return;
+            ready_icon_path_ = p;
+            ready_icon_pixels_ = std::move(*px);
+        }
+        PostMessageW(target_hwnd, kMsgIconReady, static_cast<WPARAM>(gen), 0);
+    }).detach();
 }
 
 void LauncherWindow::toggle_popup() {
@@ -402,6 +446,27 @@ void LauncherWindow::sync_view() {
             cached_mic_muted_ = get_mic_mute();
         } else if (sel && sel->target == L"sys:autostart") {
             cached_autostart_ = is_autostart_enabled();
+        }
+
+        // Resolve or debounce async 32x32 icon extraction for selected filesystem item
+        KillTimer(hwnd(), kTimerIconDebounce);
+        current_icon_ptr_ = nullptr;
+        current_icon_id_ = 0;
+        pending_icon_path_.clear();
+        if (config_.show_sysinfo && config_.show_selected_icon && sel && !sel->target.empty() &&
+            (sel->kind == SourceKind::App || sel->kind == SourceKind::Tool ||
+             sel->kind == SourceKind::File || sel->kind == SourceKind::Repo ||
+             sel->kind == SourceKind::Custom)) {
+            auto it = icon_cache_.find(sel->target);
+            if (it != icon_cache_.end()) {
+                current_icon_ptr_ = &it->second.pixels;
+                current_icon_id_ = it->second.id;
+            } else if (sel->target.rfind(L"fire:", 0) != 0 &&
+                       sel->target.rfind(L"shell:", 0) != 0 &&
+                       sel->target.rfind(L"ms-settings:", 0) != 0) {
+                pending_icon_path_ = sel->target;
+                SetTimer(hwnd(), kTimerIconDebounce, 50, nullptr);
+            }
         }
     }
     win_.update_view(build_view_model());
@@ -502,6 +567,21 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     vm.show_hotkeys = config_.show_hotkeys;
     vm.hotkeys_title = L" HOTKEYS ";
     vm.hotkeys = cached_hotkeys_;
+
+    vm.show_sysinfo = config_.show_sysinfo;
+    vm.sysinfo_title = L" SYSINFO ";
+    vm.sysinfo_rows = cached_sysinfo_rows_;
+    if (!matches_.empty() && selected_ >= 0 && selected_ < static_cast<int>(matches_.size())) {
+        const Item* sel = matches_[selected_].item;
+        if (sel) {
+            vm.preview_title = sel->title;
+            vm.preview_sub = source_tag(sel->kind);
+            if (config_.show_selected_icon && current_icon_ptr_) {
+                vm.preview_icon = current_icon_ptr_;
+                vm.preview_icon_id = current_icon_id_;
+            }
+        }
+    }
     return vm;
 }
 
@@ -1270,6 +1350,16 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
             } else if (ctrl && vk == 'H') {
                 config_.show_hotkeys = !config_.show_hotkeys;
                 sync_view();
+            } else if (ctrl && vk == 'I') {
+                config_.show_sysinfo = !config_.show_sysinfo;
+                if (config_.show_sysinfo) {
+                    sysinfo_.refresh_disks();
+                    refresh_sysinfo();
+                    SetTimer(hwnd(), kTimerSysInfo, 1000, nullptr);
+                } else {
+                    KillTimer(hwnd(), kTimerSysInfo);
+                }
+                sync_view();
             } else if (ctrl && vk == 'K') {
                 if (action_mode_) close_quick_actions();
                 else open_quick_actions();
@@ -1368,6 +1458,29 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             return true;
         }
 
+        case kMsgIconReady: {
+            std::wstring p;
+            farui::IconPixels px;
+            {
+                std::lock_guard<std::mutex> lock(async_mtx_);
+                if (static_cast<uint64_t>(wp) != icon_gen_) { out = 0; return true; }
+                p = std::move(ready_icon_path_);
+                px = std::move(ready_icon_pixels_);
+            }
+            if (icon_cache_.size() >= 48) icon_cache_.clear();
+            uint64_t id = ++next_icon_id_;
+            auto [it, _] = icon_cache_.insert_or_assign(p, CachedIcon{id, std::move(px)});
+            if (is_visible() && !matches_.empty() && selected_ >= 0 &&
+                selected_ < static_cast<int>(matches_.size()) &&
+                matches_[selected_].item && matches_[selected_].item->target == p) {
+                current_icon_ptr_ = &it->second.pixels;
+                current_icon_id_ = it->second.id;
+                sync_view();
+            }
+            out = 0;
+            return true;
+        }
+
         case kMsgTray:
             if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_LBUTTONDBLCLK) toggle_popup();
             else if (LOWORD(lp) == WM_RBUTTONUP) show_tray_menu();
@@ -1389,6 +1502,23 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
                 KillTimer(hwnd(), kTimerPathBrowse);
                 if (is_live_path_query(query_)) {
                     start_async_path(query_);
+                }
+                out = 0;
+                return true;
+            }
+            if (wp == kTimerSysInfo) {
+                if (is_visible() && config_.show_sysinfo) {
+                    refresh_sysinfo();
+                    win_.update_view(build_view_model());
+                    win_.invalidate_sysinfo();
+                }
+                out = 0;
+                return true;
+            }
+            if (wp == kTimerIconDebounce) {
+                KillTimer(hwnd(), kTimerIconDebounce);
+                if (is_visible() && !pending_icon_path_.empty()) {
+                    start_async_icon(pending_icon_path_);
                 }
                 out = 0;
                 return true;

@@ -219,6 +219,10 @@ AppConfig load_config(const std::wstring& path) {
                 cfg.enable_everything = parse_bool(val, cfg.enable_everything);
             } else if (lk == L"show_hotkeys") {
                 cfg.show_hotkeys = parse_bool(val, cfg.show_hotkeys);
+            } else if (lk == L"show_sysinfo") {
+                cfg.show_sysinfo = parse_bool(val, cfg.show_sysinfo);
+            } else if (lk == L"show_selected_icon") {
+                cfg.show_selected_icon = parse_bool(val, cfg.show_selected_icon);
             } else if (lk == L"everything_max") {
                 try { cfg.everything_max = std::clamp(std::stoi(val), 5, 100); } catch (...) {}
             } else if (lk == L"everything_min_len") {
