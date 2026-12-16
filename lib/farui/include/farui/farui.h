@@ -40,21 +40,29 @@ struct ListRow {
     std::vector<int> highlights;   // char indices in title highlighted in match_fg
 };
 
+struct HotkeyEntry {
+    std::wstring key;
+    std::wstring desc;
+};
+
 struct ViewModel {
-    std::wstring         title;         // centered top border cutout
-    std::wstring         query;         // input bar text
-    std::wstring         counter;       // right of input bar (e.g. "12/180")
-    std::wstring         breadcrumb;    // if non-empty, replaces tab strip
-    std::vector<TabItem> tabs;
-    int                  active_tab = 0;
-    std::vector<ListRow> visible_rows;  // rows currently in viewport
-    int                  selected_in_view = 0;
-    int                  total_items = 0;
-    int                  scroll_top = 0;
-    int                  max_visible = 14;
-    std::wstring         empty_message = L"No matching items";
-    std::wstring         status_text;   // bottom status bar
-    std::wstring         hints_text;    // centered bottom border cutout
+    std::wstring             title;         // centered top border cutout
+    std::wstring             query;         // input bar text
+    std::wstring             counter;       // right of input bar (e.g. "12/180")
+    std::wstring             breadcrumb;    // if non-empty, replaces tab strip
+    std::vector<TabItem>     tabs;
+    int                      active_tab = 0;
+    std::vector<ListRow>     visible_rows;  // rows currently in viewport
+    int                      selected_in_view = 0;
+    int                      total_items = 0;
+    int                      scroll_top = 0;
+    int                      max_visible = 14;
+    std::wstring             empty_message = L"No matching items";
+    std::wstring             status_text;   // bottom status bar
+    std::wstring             hints_text;    // centered bottom border cutout
+    bool                     show_hotkeys = false;
+    std::wstring             hotkeys_title = L" HOTKEYS ";
+    std::vector<HotkeyEntry> hotkeys;
 };
 
 struct Callbacks {
@@ -87,17 +95,21 @@ public:
 
 private:
     static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    static LRESULT CALLBACK help_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle_message(UINT msg, WPARAM wp, LPARAM lp);
 
     bool init_d2d();
     void release_d2d();
     void update_size();
+    void update_help_window();
     void render();
+    void render_help();
 
     static D2D1_COLOR_F color_from_rgb(uint32_t rgb, float a = 1.0f);
 
     HINSTANCE    hinst_ = nullptr;
     HWND         hwnd_ = nullptr;
+    HWND         help_hwnd_ = nullptr;
     bool         visible_ = false;
     Theme        theme_;
     int          base_width_ = 1040;
@@ -109,6 +121,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1Factory>          d2d_factory_;
     Microsoft::WRL::ComPtr<IDWriteFactory>        dwrite_factory_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
+    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> help_rt_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat>     font_main_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat>     font_small_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  brush_bg_;
@@ -124,10 +137,19 @@ private:
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  brush_match_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  brush_hint_;
 
+    // Help window brushes
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_bg_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_border_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_title_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_key_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  hbrush_desc_;
+
     // Cached layout metrics
     float dpi_scale_ = 1.0f;
     int   win_w_ = 1040;
     int   win_h_ = 460;
+    int   help_w_ = 280;
+    int   help_h_ = 460;
     float row_h_ = 27.0f;
     float input_h_ = 34.0f;
     float tab_h_ = 24.0f;

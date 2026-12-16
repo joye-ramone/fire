@@ -338,7 +338,31 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         }
     }
 
-    vm.hints_text = L" Enter:Run  Ctrl+K:Actions  Alt+1..9:Quick  F1..F10:Tabs  F11:Reload  F12:Config  Esc:Close ";
+    vm.hints_text = L" Enter:Run  Ctrl+K:Actions  Ctrl+H:Hotkeys  Alt+1..9:Quick  F1..F10:Tabs  F11:Reload  F12:Config  Esc:Close ";
+
+    vm.show_hotkeys = config_.show_hotkeys;
+    vm.hotkeys_title = L" HOTKEYS ";
+    vm.hotkeys = {
+        { L"Alt+Space",  L"Toggle Fire" },
+        { L"F1..F9",     L"Tabs 1..9" },
+        { L"F10",        L"0All tab" },
+        { L"Tab",        L"Next tab" },
+        { L"Alt+1..9",   L"Quick run" },
+        { L"Alt+A..Z",   L"Mnemonic" },
+        { L"Enter",      L"Run / Open" },
+        { L"Ctrl+Enter", L"Admin/Paste" },
+        { L"Ctrl+K",     L"Actions" },
+        { L"> cmd",      L"Shell run" },
+        { L"$ query",    L"Settings" },
+        { L"f query",    L"Everything" },
+        { L"w query",    L"Windows" },
+        { L"cb query",   L"Clipboard" },
+        { L"kill name",  L"Processes" },
+        { L"= expr",     L"Calculator" },
+        { L"F11 / F12",  L"Reload / INI" },
+        { L"Ctrl+H",     L"Toggle help" },
+        { L"Esc",        L"Back / Hide" },
+    };
     return vm;
 }
 
@@ -974,6 +998,9 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 query_.clear();
                 everything_items_.clear();
                 rebuild_matches();
+                sync_view();
+            } else if (ctrl && vk == 'H') {
+                config_.show_hotkeys = !config_.show_hotkeys;
                 sync_view();
             } else if (ctrl && vk == 'K') {
                 if (action_mode_) close_quick_actions();

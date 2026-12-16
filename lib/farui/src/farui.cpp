@@ -55,6 +55,29 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
 
     DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_DONOTROUND;
     DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+
+    // Companion left-docked hotkeys window (never steals focus)
+    std::wstring help_cls = std::wstring(class_name) + L"_Help";
+    WNDCLASSEXW hwc{};
+    hwc.cbSize = sizeof(hwc);
+    hwc.style = CS_HREDRAW | CS_VREDRAW;
+    hwc.lpfnWndProc = &PopupWindow::help_wnd_proc;
+    hwc.hInstance = hinst_;
+    hwc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    hwc.hbrBackground = nullptr;
+    hwc.lpszClassName = help_cls.c_str();
+    RegisterClassExW(&hwc);
+
+    help_hwnd_ = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        help_cls.c_str(),
+        L"Hotkeys",
+        WS_POPUP,
+        CW_USEDEFAULT, CW_USEDEFAULT, 280, 420,
+        hwnd_, nullptr, hinst_, this);
+    if (help_hwnd_) {
+        DwmSetWindowAttribute(help_hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+    }
     return true;
 }
 
@@ -105,10 +128,12 @@ void PopupWindow::show_centered(const ViewModel& vm) {
     SetActiveWindow(hwnd_);
     SetFocus(hwnd_);
     visible_ = true;
+    update_help_window();
     invalidate();
 }
 
 void PopupWindow::hide() {
+    if (help_hwnd_) ShowWindow(help_hwnd_, SW_HIDE);
     ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
 }
@@ -116,11 +141,48 @@ void PopupWindow::hide() {
 void PopupWindow::update_view(const ViewModel& vm) {
     vm_ = vm;
     update_size();
+    update_help_window();
     invalidate();
 }
 
 void PopupWindow::invalidate() {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+    if (help_hwnd_ && visible_ && vm_.show_hotkeys && !vm_.hotkeys.empty()) {
+        InvalidateRect(help_hwnd_, nullptr, FALSE);
+    }
+}
+
+void PopupWindow::update_help_window() {
+    if (!help_hwnd_) return;
+    if (!visible_ || !vm_.show_hotkeys || vm_.hotkeys.empty()) {
+        ShowWindow(help_hwnd_, SW_HIDE);
+        return;
+    }
+
+    float s = dpi_scale_;
+    float b1 = std::round((theme_.font_size * 0.65f) * s) + 0.5f;
+    float b2 = b1 + std::round(3.0f * s);
+    float hrow_h = std::round((theme_.font_size + 3.0f) * s);
+    help_w_ = static_cast<int>(std::round(270.0f * s));
+    help_h_ = static_cast<int>(std::round((b2 + 8.0f * s) * 2.0f + vm_.hotkeys.size() * hrow_h));
+
+    RECT main_rc{};
+    GetWindowRect(hwnd_, &main_rc);
+    int gap = static_cast<int>(std::round(8.0f * s));
+    int hx = main_rc.left - help_w_ - gap;
+    int hy = main_rc.top;
+
+    HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(mon, &mi)) {
+        if (hx < mi.rcWork.left) hx = mi.rcWork.left;
+    }
+
+    SetWindowPos(help_hwnd_, HWND_TOPMOST, hx, hy, help_w_, help_h_, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (help_rt_) {
+        help_rt_->Resize(D2D1::SizeU(static_cast<UINT32>(help_w_), static_cast<UINT32>(help_h_)));
+    }
 }
 
 void PopupWindow::update_size() {
@@ -206,6 +268,12 @@ bool PopupWindow::init_d2d() {
 }
 
 void PopupWindow::release_d2d() {
+    hbrush_desc_.Reset();
+    hbrush_key_.Reset();
+    hbrush_title_.Reset();
+    hbrush_border_.Reset();
+    hbrush_bg_.Reset();
+    help_rt_.Reset();
     brush_hint_.Reset();
     brush_match_.Reset();
     brush_sel_fg_.Reset();
@@ -495,6 +563,110 @@ void PopupWindow::render() {
     if (hr == D2DERR_RECREATE_TARGET) {
         release_d2d();
     }
+}
+
+void PopupWindow::render_help() {
+    if (!help_hwnd_ || !vm_.show_hotkeys || vm_.hotkeys.empty()) return;
+    if (!init_d2d()) return;
+
+    if (!help_rt_) {
+        RECT rc{};
+        GetClientRect(help_hwnd_, &rc);
+        D2D1_SIZE_U sz = D2D1::SizeU(
+            static_cast<UINT32>(std::max<LONG>(1, rc.right - rc.left)),
+            static_cast<UINT32>(std::max<LONG>(1, rc.bottom - rc.top)));
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties();
+        props.dpiX = 96.0f;
+        props.dpiY = 96.0f;
+        if (FAILED(d2d_factory_->CreateHwndRenderTarget(
+                props, D2D1::HwndRenderTargetProperties(help_hwnd_, sz), help_rt_.GetAddressOf()))) {
+            return;
+        }
+        help_rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+        help_rt_->CreateSolidColorBrush(color_from_rgb(theme_.bg),       hbrush_bg_.GetAddressOf());
+        help_rt_->CreateSolidColorBrush(color_from_rgb(theme_.border),   hbrush_border_.GetAddressOf());
+        help_rt_->CreateSolidColorBrush(color_from_rgb(theme_.title_fg), hbrush_title_.GetAddressOf());
+        help_rt_->CreateSolidColorBrush(color_from_rgb(theme_.match_fg), hbrush_key_.GetAddressOf());
+        help_rt_->CreateSolidColorBrush(color_from_rgb(theme_.item_fg),  hbrush_desc_.GetAddressOf());
+    }
+
+    float s = dpi_scale_;
+    float w = static_cast<float>(help_w_);
+    float h = static_cast<float>(help_h_);
+
+    help_rt_->BeginDraw();
+    help_rt_->Clear(color_from_rgb(theme_.bg));
+
+    float b1 = std::round((theme_.font_size * 0.65f) * s) + 0.5f;
+    float b2 = b1 + std::round(3.0f * s);
+    float border_mid = (b1 + b2) * 0.5f;
+    help_rt_->DrawRectangle(D2D1::RectF(b1, b1, w - b1, h - b1), hbrush_border_.Get(), 1.0f);
+    help_rt_->DrawRectangle(D2D1::RectF(b2, b2, w - b2, h - b2), hbrush_border_.Get(), 1.0f);
+
+    if (font_small_ && !vm_.hotkeys_title.empty()) {
+        float box_h = std::round((theme_.font_size + 4.0f) * s);
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> tl;
+        dwrite_factory_->CreateTextLayout(
+            vm_.hotkeys_title.c_str(), static_cast<UINT32>(vm_.hotkeys_title.size()),
+            font_small_.Get(), w, box_h, tl.GetAddressOf());
+        if (tl) {
+            DWRITE_TEXT_METRICS tm{};
+            tl->GetMetrics(&tm);
+            float tx = std::round((w - tm.width) * 0.5f);
+            float ty = std::round(border_mid - box_h * 0.5f);
+            help_rt_->FillRectangle(D2D1::RectF(tx - 4.0f * s, 0.0f, tx + tm.width + 4.0f * s, b2 + 2.0f), hbrush_bg_.Get());
+            help_rt_->DrawTextLayout(D2D1::Point2F(tx, ty), tl.Get(), hbrush_title_.Get());
+        }
+    }
+
+    float hrow_h = std::round((theme_.font_size + 3.0f) * s);
+    float left = b2 + 8.0f * s;
+    float key_w = std::round(108.0f * s);
+    float right = w - b2 - 8.0f * s;
+    float y = b2 + 8.0f * s;
+
+    if (font_small_) {
+        for (const auto& hk : vm_.hotkeys) {
+            help_rt_->DrawTextW(hk.key.c_str(), static_cast<UINT32>(hk.key.size()),
+                                font_small_.Get(), D2D1::RectF(left, y, left + key_w, y + hrow_h),
+                                hbrush_key_.Get());
+            help_rt_->DrawTextW(hk.desc.c_str(), static_cast<UINT32>(hk.desc.size()),
+                                font_small_.Get(), D2D1::RectF(left + key_w, y, right, y + hrow_h),
+                                hbrush_desc_.Get());
+            y += hrow_h;
+        }
+    }
+
+    HRESULT hr = help_rt_->EndDraw();
+    if (hr == D2DERR_RECREATE_TARGET) {
+        hbrush_desc_.Reset();
+        hbrush_key_.Reset();
+        hbrush_title_.Reset();
+        hbrush_border_.Reset();
+        hbrush_bg_.Reset();
+        help_rt_.Reset();
+    }
+}
+
+LRESULT CALLBACK PopupWindow::help_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    PopupWindow* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        self = static_cast<PopupWindow*>(cs->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<PopupWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT && self) {
+        PAINTSTRUCT ps{};
+        BeginPaint(hwnd, &ps);
+        self->render_help();
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 LRESULT CALLBACK PopupWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {

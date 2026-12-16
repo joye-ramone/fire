@@ -115,6 +115,7 @@ struct AppConfig {
     bool         enable_processes  = true;
     bool         enable_ssh        = true;
     bool         enable_everything = true;
+    bool         show_hotkeys      = true;
     int          everything_max    = 25;
     int          everything_min_len = 2;
     int          volume_step       = 5;
