@@ -7,10 +7,12 @@
 
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 
 namespace fire {
@@ -168,6 +170,108 @@ std::wstring icon_key_for_item(const Item& it) {
     if (it.target.rfind(L"http://", 0) == 0 || it.target.rfind(L"https://", 0) == 0) return L"https://";
     if (it.target.rfind(L"fire:", 0) == 0) return L"fire:";
     return it.target;
+}
+
+std::wstring read_git_origin_url(const std::filesystem::path& repo_dir) {
+    std::error_code ec;
+    std::filesystem::path cfg_path = repo_dir / L".git" / L"config";
+    if (!std::filesystem::is_regular_file(cfg_path, ec)) return {};
+
+    std::ifstream f(cfg_path, std::ios::binary);
+    if (!f.is_open()) return {};
+
+    std::string line;
+    bool in_origin = false;
+    while (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ' || line.back() == '\t')) {
+            line.pop_back();
+        }
+        size_t s = 0;
+        while (s < line.size() && (line[s] == ' ' || line[s] == '\t')) ++s;
+        if (s >= line.size() || line[s] == '#' || line[s] == ';') continue;
+        std::string t = line.substr(s);
+
+        if (t.front() == '[') {
+            in_origin = (t.find("remote \"origin\"") != std::string::npos);
+            continue;
+        }
+        if (in_origin) {
+            size_t eq = t.find('=');
+            if (eq != std::string::npos) {
+                std::string k = t.substr(0, eq);
+                while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.pop_back();
+                if (k == "url") {
+                    std::string u = t.substr(eq + 1);
+                    size_t us = 0;
+                    while (us < u.size() && (u[us] == ' ' || u[us] == '\t')) ++us;
+                    u = u.substr(us);
+                    // Convert SSH URLs to browser HTTPS URLs
+                    if (u.rfind("git@", 0) == 0) {
+                        size_t colon = u.find(':');
+                        if (colon != std::string::npos) {
+                            u = "https://" + u.substr(4, colon - 4) + "/" + u.substr(colon + 1);
+                        }
+                    } else if (u.rfind("ssh://git@", 0) == 0) {
+                        u = "https://" + u.substr(10);
+                    }
+                    if (u.size() > 4 && u.compare(u.size() - 4, 4, ".git") == 0) {
+                        u.erase(u.size() - 4);
+                    }
+                    if (u.rfind("http://", 0) == 0 || u.rfind("https://", 0) == 0) {
+                        return utf8_to_wide(u);
+                    }
+                }
+            }
+        }
+    }
+    return {};
+}
+
+bool copy_path_to_clipboard_hdrop(HWND owner, const std::wstring& path) {
+    if (path.empty()) return false;
+    size_t bytes = sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t);
+    HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+    if (!hmem) return false;
+    auto* df = static_cast<DROPFILES*>(GlobalLock(hmem));
+    if (!df) { GlobalFree(hmem); return false; }
+    df->pFiles = sizeof(DROPFILES);
+    df->fWide = TRUE;
+    auto* dst = reinterpret_cast<wchar_t*>(reinterpret_cast<BYTE*>(df) + sizeof(DROPFILES));
+    memcpy(dst, path.c_str(), path.size() * sizeof(wchar_t));
+    dst[path.size()] = L'\0';
+    dst[path.size() + 1] = L'\0';
+    GlobalUnlock(hmem);
+
+    if (!OpenClipboard(owner)) { GlobalFree(hmem); return false; }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_HDROP, hmem)) {
+        CloseClipboard();
+        GlobalFree(hmem);
+        return false;
+    }
+    CloseClipboard();
+    return true;
+}
+
+std::vector<std::wstring> get_clipboard_hdrop_paths(HWND owner) {
+    std::vector<std::wstring> out;
+    if (!IsClipboardFormatAvailable(CF_HDROP)) return out;
+    if (!OpenClipboard(owner)) return out;
+    HDROP hdrop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+    if (hdrop) {
+        UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+        out.reserve(count);
+        for (UINT i = 0; i < count; ++i) {
+            UINT len = DragQueryFileW(hdrop, i, nullptr, 0);
+            if (len > 0) {
+                std::wstring p(len, L'\0');
+                DragQueryFileW(hdrop, i, p.data(), len + 1);
+                out.push_back(std::move(p));
+            }
+        }
+    }
+    CloseClipboard();
+    return out;
 }
 
 // Compacts a long Windows path in the middle using "\...\" while preserving
@@ -900,8 +1004,12 @@ farui::ViewModel LauncherWindow::build_view_model() const {
             farui::ListRow row;
             row.mnemonic = (it.hotkey != 0) ? it.hotkey : (i < 9 ? static_cast<wchar_t>(L'1' + i) : 0);
             row.title = it.title;
-            if ((it.kind == SourceKind::Tool || it.kind == SourceKind::Repo ||
-                 (it.kind == SourceKind::File && !live_path)) && !it.target.empty()) {
+            if (it.kind == SourceKind::Repo && !it.target.empty()) {
+                std::wstring cp = compact_middle_path(it.target, max_path_chars);
+                row.detail = it.subtitle.empty() ? cp : (L"[" + it.subtitle + L"]  " + cp);
+            } else if ((it.kind == SourceKind::Tool ||
+                        (it.kind == SourceKind::File && !live_path)) && !it.target.empty() &&
+                       it.title.find(it.target) == std::wstring::npos) {
                 row.detail = compact_middle_path(it.target, max_path_chars);
             } else if ((it.kind == SourceKind::Proc || it.kind == SourceKind::Port) && !it.workdir.empty()) {
                 row.detail = compact_middle_path(it.workdir, max_path_chars);
@@ -945,7 +1053,8 @@ farui::ViewModel LauncherWindow::build_view_model() const {
                        sel->kind == SourceKind::Transform) {
                 vm.status_text = sel->subtitle + L"   (Enter: Copy  Ctrl+Enter: Paste)";
             } else if (sel->kind == SourceKind::Repo) {
-                vm.status_text = sel->target + L"   (Enter: Explorer  Ctrl+Enter: Terminal)";
+                std::wstring br = sel->subtitle.empty() ? L"" : (L"[" + sel->subtitle + L"]  ");
+                vm.status_text = br + sel->target + L"   (Enter: Explorer  Ctrl+Enter: Terminal  Ctrl+K: Git)";
             } else if (sel->kind == SourceKind::Proc || sel->kind == SourceKind::Port) {
                 vm.status_text = sel->workdir.empty() ? sel->target : sel->workdir;
             } else if (sel->kind == SourceKind::Service || sel->kind == SourceKind::Fire) {
@@ -1280,6 +1389,8 @@ void LauncherWindow::rebuild_matches() {
             } else if (pfx == L"audio") {
                 effective_scope = ScopeFilter::Audio;
                 if (audio_items_.empty()) audio_items_ = enumerate_audio_outputs();
+            } else if (pfx == L"tile" || pfx == L"tiling") {
+                effective_scope = ScopeFilter::Tile;
             } else {
                 matched_pfx = false;
             }
@@ -1596,6 +1707,34 @@ void LauncherWindow::open_quick_actions() {
     add_act(L"Run as Administrator", L"act:admin", action_target_.target);
     add_act(L"Copy Target / Path",   L"act:copy",  action_target_.target);
     if (is_fs_path) {
+        bool is_dir = std::filesystem::is_directory(p, ec);
+        if (action_target_.kind == SourceKind::Repo && is_dir) {
+            add_act(L"Open in Terminal", L"act:repo_terminal", L"wt.exe -d \"" + action_target_.target + L"\"");
+            std::wstring origin = read_git_origin_url(p);
+            if (!origin.empty()) {
+                add_act(L"Open Remote in Browser", L"act:repo_remote", origin);
+            }
+            if (!action_target_.subtitle.empty() || std::filesystem::exists(p / L".git", ec)) {
+                add_act(L"Git Status",         L"act:git_status", L"git status in " + action_target_.target);
+                add_act(L"Git Pull",           L"act:git_pull",   L"git pull in " + action_target_.target);
+                add_act(L"Git Log (last 20)",  L"act:git_log",    L"git log --oneline -20 in " + action_target_.target);
+            }
+        }
+        add_act(is_dir ? L"Copy Folder to Clipboard" : L"Copy File to Clipboard",
+                L"act:copy_file",
+                L"Copy to Windows clipboard (paste in Explorer / Far / Fire)");
+        if (is_dir) {
+            auto cb_files = get_clipboard_hdrop_paths(hwnd());
+            if (!cb_files.empty()) {
+                std::wstring lbl;
+                if (cb_files.size() == 1) {
+                    lbl = L"Paste File Here (" + std::filesystem::path(cb_files[0]).filename().wstring() + L")";
+                } else {
+                    lbl = L"Paste " + std::to_wstring(cb_files.size()) + L" Files Here";
+                }
+                add_act(lbl, L"act:paste_files", L"Copy from clipboard into " + action_target_.target);
+            }
+        }
         if (!config_.editor.empty()) {
             add_act(L"Open in Editor (" + config_.editor + L")", L"act:open_editor", action_target_.target);
         }
@@ -1698,6 +1837,39 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         close_quick_actions();
         execute_item(copy_it, false, config_.volume_step);
         hide_popup();
+    } else if (act_item.target == L"act:copy_file") {
+        std::wstring target = action_target_.target;
+        close_quick_actions();
+        copy_path_to_clipboard_hdrop(hwnd(), target);
+        hide_popup();
+    } else if (act_item.target == L"act:paste_files") {
+        std::wstring dest_dir = action_target_.target;
+        auto sources = get_clipboard_hdrop_paths(hwnd());
+        close_quick_actions();
+        hide_popup();
+        if (!sources.empty() && !dest_dir.empty()) {
+            std::thread([srcs = std::move(sources), dst = std::move(dest_dir)]() {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                std::wstring from_buf;
+                for (const auto& s : srcs) {
+                    from_buf.append(s);
+                    from_buf.push_back(L'\0');
+                }
+                from_buf.push_back(L'\0');
+
+                std::wstring to_buf = dst;
+                to_buf.push_back(L'\0');
+                to_buf.push_back(L'\0');
+
+                SHFILEOPSTRUCTW op{};
+                op.wFunc = FO_COPY;
+                op.pFrom = from_buf.c_str();
+                op.pTo = to_buf.c_str();
+                op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
+                SHFileOperationW(&op);
+                CoUninitialize();
+            }).detach();
+        }
     } else if (act_item.target == L"act:open_editor" && !config_.editor.empty()) {
         std::wstring ed = config_.editor;
         std::wstring arg = L"\"" + action_target_.target + L"\"";
@@ -1719,6 +1891,39 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         std::thread([fm = std::move(fm), arg = std::move(arg)]() {
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
             ShellExecuteW(nullptr, L"open", fm.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
+            CoUninitialize();
+        }).detach();
+    } else if (act_item.target == L"act:repo_terminal") {
+        std::wstring dir = action_target_.target;
+        close_quick_actions();
+        hide_popup();
+        std::thread([dir = std::move(dir)]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            std::wstring args = L"-d \"" + dir + L"\"";
+            ShellExecuteW(nullptr, L"open", L"wt.exe", args.c_str(), dir.c_str(), SW_SHOWNORMAL);
+            CoUninitialize();
+        }).detach();
+    } else if (act_item.target == L"act:repo_remote") {
+        std::wstring url = act_item.subtitle;
+        close_quick_actions();
+        hide_popup();
+        std::thread([url = std::move(url)]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            CoUninitialize();
+        }).detach();
+    } else if (act_item.target == L"act:git_status" || act_item.target == L"act:git_pull" ||
+               act_item.target == L"act:git_log") {
+        std::wstring dir = action_target_.target;
+        std::wstring git_cmd = (act_item.target == L"act:git_status") ? L"git status" :
+                               (act_item.target == L"act:git_pull")   ? L"git pull" :
+                                                                        L"git log --oneline -20";
+        close_quick_actions();
+        hide_popup();
+        std::thread([dir = std::move(dir), git_cmd = std::move(git_cmd)]() {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            std::wstring args = L"-d \"" + dir + L"\" cmd.exe /k " + git_cmd;
+            ShellExecuteW(nullptr, L"open", L"wt.exe", args.c_str(), dir.c_str(), SW_SHOWNORMAL);
             CoUninitialize();
         }).detach();
     } else if (act_item.target == L"act:open_folder") {

@@ -502,6 +502,44 @@ void scan_ssh_config(std::vector<Item>& out, const AppConfig& config) {
     }
 }
 
+std::wstring read_git_branch(const fs::path& repo_dir) {
+    std::error_code ec;
+    fs::path dot_git = repo_dir / L".git";
+    fs::path head_path;
+    if (fs::is_directory(dot_git, ec)) {
+        head_path = dot_git / L"HEAD";
+    } else if (fs::is_regular_file(dot_git, ec)) {
+        // Git worktree / submodule pointer: "gitdir: <path>"
+        std::ifstream gf(dot_git, std::ios::binary);
+        std::string gline;
+        if (gf.is_open() && std::getline(gf, gline)) {
+            while (!gline.empty() && (gline.back() == '\r' || gline.back() == '\n' || gline.back() == ' ')) gline.pop_back();
+            if (gline.rfind("gitdir:", 0) == 0) {
+                std::string rel = gline.substr(7);
+                while (!rel.empty() && rel.front() == ' ') rel.erase(rel.begin());
+                fs::path gp = utf8_to_wide(rel);
+                if (gp.is_relative()) gp = repo_dir / gp;
+                head_path = gp / L"HEAD";
+            }
+        }
+    }
+    if (head_path.empty()) return {};
+
+    std::ifstream hf(head_path, std::ios::binary);
+    std::string line;
+    if (!hf.is_open() || !std::getline(hf, line)) return {};
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
+
+    constexpr const char* kRefPrefix = "ref: refs/heads/";
+    if (line.rfind(kRefPrefix, 0) == 0) {
+        return utf8_to_wide(line.substr(16));
+    }
+    if (line.size() >= 7) {
+        return utf8_to_wide(line.substr(0, 7)); // detached HEAD short SHA
+    }
+    return {};
+}
+
 void scan_repo_folders(std::vector<Item>& out, const AppConfig& config) {
     for (const auto& parent : config.repo_folders) {
         std::error_code ec;
@@ -513,12 +551,15 @@ void scan_repo_folders(std::vector<Item>& out, const AppConfig& config) {
             std::wstring name = p.filename().wstring();
             if (name.empty() || name[0] == L'.') continue;
 
+            std::wstring branch = read_git_branch(p);
+
             Item item;
             item.title = name;
             item.target = p.wstring();
             item.workdir = p.wstring();
-            item.subtitle = p.wstring();
+            item.subtitle = branch; // git branch name (empty if not a git repo)
             item.keywords = L"repo git project folder " + parent;
+            if (!branch.empty()) item.keywords += L" " + branch;
             item.kind = SourceKind::Repo;
             if (!is_excluded(config, item)) out.push_back(std::move(item));
         }
