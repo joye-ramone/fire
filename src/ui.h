@@ -1,0 +1,92 @@
+#pragma once
+
+#include "farui/farui.h"
+#include "history.h"
+#include "sources.h"
+#include "types.h"
+#include <windows.h>
+#include <string>
+#include <vector>
+
+namespace fire {
+
+enum class ScopeFilter {
+    All,      // Visual pos 0 ('0All', F10)
+    Recent,   // Visual pos 1 ('1Recent', F1 — default on open)
+    Custom,   // Visual pos 2 ('2Custom', F2)
+    Tools,    // Visual pos 3 ('3Tools', F3)
+    Apps,     // Visual pos 4 ('4Apps', F4)
+    Windows,  // Visual pos 5 ('5Win', F5)
+    Settings, // Visual pos 6 ('6Settings', F6)
+    Clip,     // Visual pos 7 ('7Clip', F7)
+    Procs,    // Visual pos 8 ('8Procs', F8)
+    Files,    // Visual pos 9 ('9Files', F9)
+    System,   // Drill-down only ("System & Audio »")
+};
+
+class LauncherWindow {
+public:
+    LauncherWindow() = default;
+    ~LauncherWindow();
+
+    bool create(HINSTANCE hinst, const std::wstring& config_path);
+    void show_popup();
+    void hide_popup();
+    void toggle_popup();
+    void reload_all();
+    void open_config();
+    void register_global_hotkey();
+    void unregister_global_hotkey();
+
+    HWND hwnd() const { return win_.hwnd(); }
+    bool is_visible() const { return win_.is_visible(); }
+
+private:
+    farui::ViewModel build_view_model() const;
+    void sync_view();
+
+    void rebuild_matches();
+    void trigger_everything_if_needed();
+    void capture_clipboard_text();
+    void open_quick_actions();
+    void close_quick_actions();
+    void execute_quick_action(const Item& act_item);
+    void run_selected(bool ctrl_mod);
+    void on_char(wchar_t ch);
+    void on_keydown(WPARAM vk, bool is_syskey, bool is_repeat);
+    bool on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& out);
+    void add_tray_icon();
+    void remove_tray_icon();
+    void show_tray_menu();
+
+    farui::PopupWindow win_;
+    bool               hotkey_registered_ = false;
+    std::wstring       config_path_;
+    AppConfig          config_;
+
+    // Data & State
+    HistoryStore             history_;
+    FolderWatcher            folder_watcher_;
+    std::vector<Item>        static_items_;
+    std::vector<Item>        window_items_;
+    std::vector<Item>        clip_items_;
+    std::vector<Item>        proc_items_;
+    std::vector<Item>        everything_items_;
+    Item                     shell_item_;
+    Item                     calc_item_;
+    Item                     web_item_;
+    std::vector<MatchResult> matches_;
+
+    // Interaction state
+    std::wstring      query_;
+    std::wstring      saved_query_;
+    ScopeFilter       scope_ = ScopeFilter::Recent;
+    int               active_menu_idx_ = -1;
+    bool              action_mode_ = false;
+    Item              action_target_;
+    std::vector<Item> action_items_;
+    int               selected_ = 0;
+    int               scroll_top_ = 0;
+};
+
+} // namespace fire

@@ -1,0 +1,826 @@
+#include "sources.h"
+#include "config.h"
+
+#include <dwmapi.h>
+#include <psapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <tlhelp32.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unordered_set>
+
+namespace fs = std::filesystem;
+
+namespace fire {
+
+// --- FolderWatcher ---
+
+FolderWatcher::~FolderWatcher() {
+    clear();
+}
+
+void FolderWatcher::clear() {
+    for (HANDLE h : handles_) {
+        if (h && h != INVALID_HANDLE_VALUE) {
+            FindCloseChangeNotification(h);
+        }
+    }
+    handles_.clear();
+}
+
+void FolderWatcher::reset(const std::vector<std::wstring>& folders) {
+    clear();
+    for (const auto& dir : folders) {
+        std::error_code ec;
+        if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
+        HANDLE h = FindFirstChangeNotificationW(
+            dir.c_str(),
+            TRUE, // watch subtree
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
+        if (h && h != INVALID_HANDLE_VALUE) {
+            handles_.push_back(h);
+        }
+    }
+}
+
+bool FolderWatcher::poll_changed() {
+    bool changed = false;
+    for (HANDLE h : handles_) {
+        if (WaitForSingleObject(h, 0) == WAIT_OBJECT_0) {
+            changed = true;
+            // Drain any queued notifications
+            while (FindNextChangeNotification(h) && WaitForSingleObject(h, 0) == WAIT_OBJECT_0) {}
+        }
+    }
+    return changed;
+}
+
+namespace {
+
+std::wstring to_lower_str(const std::wstring& s) {
+    std::wstring r = s;
+    for (auto& ch : r) ch = static_cast<wchar_t>(towlower(ch));
+    return r;
+}
+
+void add_windows_settings(std::vector<Item>& out, const AppConfig& config) {
+    struct SettingDef {
+        const wchar_t* title;
+        const wchar_t* uri;
+        const wchar_t* keywords;
+    };
+
+    static constexpr SettingDef kSettings[] = {
+        { L"Settings: System",                L"ms-settings:system",                 L"system windows" },
+        { L"Settings: Display",               L"ms-settings:display",                L"monitor screen resolution scaling refresh hdr" },
+        { L"Settings: Sound",                 L"ms-settings:sound",                  L"audio volume speakers microphone output input" },
+        { L"Settings: Volume Mixer",          L"ms-settings:apps-volume",            L"audio sound mixer per app" },
+        { L"Settings: Notifications",         L"ms-settings:notifications",          L"alerts banners toast dnd" },
+        { L"Settings: Power & Battery",       L"ms-settings:powersleep",             L"sleep hibernate battery screen timeout" },
+        { L"Settings: Storage",               L"ms-settings:storagesense",           L"disk space cleanup drives" },
+        { L"Settings: Multitasking",          L"ms-settings:multitasking",           L"snap windows alt tab virtual desktop" },
+        { L"Settings: Clipboard",             L"ms-settings:clipboard",              L"copy paste history" },
+        { L"Settings: Remote Desktop",        L"ms-settings:remotedesktop",          L"rdp mstsc" },
+        { L"Settings: About PC",              L"ms-settings:about",                  L"specs cpu ram version rename pc" },
+
+        { L"Settings: Bluetooth & Devices",   L"ms-settings:bluetooth",              L"bt headphones pair devices" },
+        { L"Settings: Printers & Scanners",   L"ms-settings:printers",               L"print scan" },
+        { L"Settings: Mouse",                 L"ms-settings:mousetouchpad",          L"pointer cursor speed scroll" },
+        { L"Settings: Touchpad",              L"ms-settings:devices-touchpad",       L"trackpad gestures" },
+        { L"Settings: Typing & Keyboard",     L"ms-settings:typing",                 L"keyboard spellcheck" },
+        { L"Settings: USB",                   L"ms-settings:usb",                    L"ports devices" },
+
+        { L"Settings: Network & Internet",    L"ms-settings:network",                L"internet connection" },
+        { L"Settings: Wi-Fi",                 L"ms-settings:network-wifi",           L"wireless wlan ssid" },
+        { L"Settings: Ethernet",              L"ms-settings:network-ethernet",       L"lan cable ip dns" },
+        { L"Settings: VPN",                   L"ms-settings:network-vpn",            L"tunnel proxy" },
+        { L"Settings: Proxy",                 L"ms-settings:network-proxy",          L"http socks" },
+        { L"Settings: Advanced Network",      L"ms-settings:network-advancedsettings", L"adapters reset firewall" },
+
+        { L"Settings: Personalization",       L"ms-settings:personalization",        L"appearance look theme" },
+        { L"Settings: Background Wallpaper",  L"ms-settings:personalization-background", L"desktop image" },
+        { L"Settings: Colors & Dark Mode",    L"ms-settings:colors",                 L"dark light accent transparency" },
+        { L"Settings: Themes",                L"ms-settings:themes",                 L"sounds cursor" },
+        { L"Settings: Lock Screen",           L"ms-settings:lockscreen",             L"login wallpaper" },
+        { L"Settings: Start Menu",            L"ms-settings:personalization-start",  L"pins folders" },
+        { L"Settings: Taskbar",               L"ms-settings:taskbar",                L"tray icons autohide alignment" },
+        { L"Settings: Fonts",                 L"ms-settings:fonts",                  L"typeface monospace" },
+
+        { L"Settings: Installed Apps",        L"ms-settings:appsfeatures",           L"uninstall programs remove software" },
+        { L"Settings: Default Apps",          L"ms-settings:defaultapps",            L"browser file associations" },
+        { L"Settings: Startup Apps",          L"ms-settings:startupapps",            L"boot autostart login" },
+        { L"Settings: Optional Features",     L"ms-settings:optionalfeatures",       L"openssh wsl features" },
+
+        { L"Settings: Accounts",              L"ms-settings:yourinfo",               L"user profile microsoft" },
+        { L"Settings: Sign-in Options",       L"ms-settings:signinoptions",          L"pin password hello fingerprint" },
+
+        { L"Settings: Date & Time",           L"ms-settings:dateandtime",            L"clock timezone sync" },
+        { L"Settings: Language & Region",     L"ms-settings:regionlanguage",         L"keyboard layout locale" },
+        { L"Settings: Gaming / Game Mode",    L"ms-settings:gaming-gamemode",        L"xbox fps" },
+
+        { L"Settings: Privacy & Security",    L"ms-settings:privacy",                L"permissions camera mic" },
+        { L"Settings: Windows Security",      L"ms-settings:windowsdefender",        L"antivirus defender firewall" },
+        { L"Settings: For Developers",        L"ms-settings:developers",             L"developer mode sudo symlink" },
+        { L"Settings: Windows Update",        L"ms-settings:windowsupdate",          L"patch upgrade restart" },
+        { L"Settings: Recovery",              L"ms-settings:recovery",               L"reset troubleshoot safe mode" },
+        { L"Settings: Activation",            L"ms-settings:activation",             L"license key product" },
+
+        // Classic Control Panel & Admin MMC tools
+        { L"Control Panel",                   L"control.exe",                        L"classic settings cpl" },
+        { L"Control: Network Adapters",       L"ncpa.cpl",                           L"ethernet wifi ip dns adapter" },
+        { L"Control: Programs & Features",    L"appwiz.cpl",                         L"uninstall classic software" },
+        { L"Control: Sound (Classic)",        L"mmsys.cpl",                          L"audio playback recording devices" },
+        { L"Control: System Properties",      L"sysdm.cpl",                          L"computer name domain env" },
+        { L"Admin: Event Viewer",             L"eventvwr.msc",                       L"logs crash errors" },
+        { L"Admin: Task Scheduler",           L"taskschd.msc",                       L"cron jobs startup" },
+        { L"Admin: Computer Management",      L"compmgmt.msc",                       L"users groups disks" },
+        { L"Admin: Performance Monitor",      L"perfmon.msc",                        L"cpu memory stats" },
+        { L"Admin: Group Policy Editor",      L"gpedit.msc",                         L"policy gpo" },
+    };
+
+    for (const auto& s : kSettings) {
+        Item item;
+        item.title = s.title;
+        item.subtitle = s.uri;
+        item.target = s.uri;
+        item.keywords = s.keywords;
+        item.kind = SourceKind::Setting;
+        if (!is_excluded(config, item)) {
+            out.push_back(std::move(item));
+        }
+    }
+}
+
+void add_system_actions(std::vector<Item>& out, const AppConfig& config) {
+    struct SysDef {
+        const wchar_t* title;
+        const wchar_t* target;
+        const wchar_t* keywords;
+    };
+
+    static constexpr SysDef kSys[] = {
+        { L"System: Volume Up",          L"sys:volup",    L"audio sound louder increase vol" },
+        { L"System: Volume Down",        L"sys:voldown",  L"audio sound quieter decrease vol" },
+        { L"System: Volume Mute/Unmute", L"sys:volmute",  L"audio sound silence toggle vol" },
+        { L"System: Mic Mute/Unmute",    L"sys:micmute",  L"microphone audio voice talk silence toggle" },
+        { L"System: Lock PC",            L"sys:lock",     L"lock screen workstation" },
+        { L"System: Sleep PC",           L"sys:sleep",    L"suspend standby" },
+        { L"System: Sign Out",           L"sys:signout",  L"logoff logout" },
+        { L"System: Restart PC",         L"sys:restart",  L"reboot" },
+        { L"System: Shut Down PC",       L"sys:shutdown", L"power off halt" },
+        { L"System: Empty Recycle Bin",  L"sys:emptybin",  L"trash clean delete" },
+        { L"System: Start Fire on Login", L"sys:autostart", L"autostart boot startup login" },
+    };
+
+    for (const auto& s : kSys) {
+        Item item;
+        item.title = s.title;
+        if (wcscmp(s.target, L"sys:volup") == 0) {
+            item.title += L" (+" + std::to_wstring(config.volume_step) + L"%)";
+        } else if (wcscmp(s.target, L"sys:voldown") == 0) {
+            item.title += L" (-" + std::to_wstring(config.volume_step) + L"%)";
+        }
+        item.subtitle = s.target;
+        item.target = s.target;
+        item.keywords = s.keywords;
+        item.kind = SourceKind::System;
+        if (!is_excluded(config, item)) {
+            out.push_back(std::move(item));
+        }
+    }
+}
+
+void scan_tool_folder(const std::wstring& folder_path,
+                      std::vector<Item>& out,
+                      const AppConfig& config) {
+    std::error_code ec;
+    fs::path root(folder_path);
+    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) return;
+
+    auto opts = fs::directory_options::skip_permission_denied;
+    for (auto it = fs::recursive_directory_iterator(root, opts, ec);
+         !ec && it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+
+        const fs::path p = it->path();
+        std::wstring ext = to_lower_str(p.extension().wstring());
+        if (ext != L".exe" && ext != L".bat" && ext != L".cmd" &&
+            ext != L".ps1" && ext != L".lnk" && ext != L".py" && ext != L".ahk") {
+            continue;
+        }
+
+        std::wstring title = p.stem().wstring();
+        if (title.empty()) continue;
+
+        Item item;
+        item.title = title;
+        item.target = p.wstring();
+        item.workdir = p.parent_path().wstring();
+        item.subtitle = p.filename().wstring();
+        item.keywords = p.parent_path().filename().wstring() + L" " + ext;
+        item.kind = SourceKind::Tool;
+
+        if (!is_excluded(config, item)) {
+            out.push_back(std::move(item));
+        }
+    }
+}
+
+void scan_start_menu_folder(const KNOWNFOLDERID& folder_id,
+                            std::vector<Item>& out,
+                            std::unordered_set<std::wstring>& seen,
+                            const AppConfig& config) {
+    PWSTR raw_path = nullptr;
+    if (FAILED(SHGetKnownFolderPath(folder_id, 0, nullptr, &raw_path)) || !raw_path) {
+        return;
+    }
+    fs::path root(raw_path);
+    CoTaskMemFree(raw_path);
+
+    std::error_code ec;
+    if (!fs::exists(root, ec)) return;
+
+    auto opts = fs::directory_options::skip_permission_denied;
+    for (auto it = fs::recursive_directory_iterator(root, opts, ec);
+         !ec && it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+
+        const fs::path p = it->path();
+        std::wstring ext = to_lower_str(p.extension().wstring());
+        if (ext != L".lnk" && ext != L".exe" && ext != L".appref-ms") continue;
+
+        std::wstring title = p.stem().wstring();
+        if (title.empty()) continue;
+
+        std::wstring key = to_lower_str(title);
+        if (seen.contains(key)) continue;
+
+        Item item;
+        item.title = title;
+        item.target = p.wstring();
+        item.subtitle = p.parent_path().filename().wstring();
+        item.kind = SourceKind::App;
+
+        if (!is_excluded(config, item)) {
+            seen.insert(key);
+            out.push_back(std::move(item));
+        }
+    }
+}
+
+void scan_uwp_apps(std::vector<Item>& out,
+                   std::unordered_set<std::wstring>& seen,
+                   const AppConfig& config) {
+    Microsoft::WRL::ComPtr<IShellItem> apps_folder;
+    if (FAILED(SHGetKnownFolderItem(
+            FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr,
+            IID_PPV_ARGS(apps_folder.GetAddressOf())))) {
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<IEnumShellItems> enumerator;
+    if (FAILED(apps_folder->BindToHandler(
+            nullptr, BHID_EnumItems,
+            IID_PPV_ARGS(enumerator.GetAddressOf())))) {
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<IShellItem> child;
+    while (enumerator->Next(1, child.ReleaseAndGetAddressOf(), nullptr) == S_OK) {
+        PWSTR name = nullptr;
+        PWSTR parsing = nullptr;
+        if (SUCCEEDED(child->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) &&
+            SUCCEEDED(child->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &parsing))) {
+            std::wstring title(name);
+            std::wstring aumid(parsing);
+            CoTaskMemFree(name);
+            CoTaskMemFree(parsing);
+
+            if (title.empty() || aumid.empty()) continue;
+            std::wstring key = to_lower_str(title);
+            if (seen.contains(key)) continue;
+
+            Item item;
+            item.title = title;
+            item.target = L"shell:AppsFolder\\" + aumid;
+            item.subtitle = L"Store App";
+            item.kind = SourceKind::App;
+
+            if (!is_excluded(config, item)) {
+                seen.insert(key);
+                out.push_back(std::move(item));
+            }
+        } else {
+            if (name) CoTaskMemFree(name);
+            if (parsing) CoTaskMemFree(parsing);
+        }
+    }
+}
+
+void scan_app_paths_key(HKEY root_key,
+                        std::vector<Item>& out,
+                        std::unordered_set<std::wstring>& seen,
+                        const AppConfig& config) {
+    HKEY hkey = nullptr;
+    if (RegOpenKeyExW(root_key, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths",
+                      0, KEY_READ, &hkey) != ERROR_SUCCESS) {
+        return;
+    }
+
+    wchar_t subname[256]{};
+    for (DWORD idx = 0;; ++idx) {
+        DWORD name_len = 256;
+        if (RegEnumKeyExW(hkey, idx, subname, &name_len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+            break;
+        }
+        HKEY sub = nullptr;
+        if (RegOpenKeyExW(hkey, subname, 0, KEY_READ, &sub) != ERROR_SUCCESS) continue;
+
+        wchar_t exe_path[MAX_PATH]{};
+        DWORD cb = sizeof(exe_path);
+        DWORD type = 0;
+        if (RegQueryValueExW(sub, nullptr, nullptr, &type, reinterpret_cast<LPBYTE>(exe_path), &cb) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ) && exe_path[0] != L'\0') {
+            wchar_t expanded[MAX_PATH]{};
+            ExpandEnvironmentStringsW(exe_path, expanded, MAX_PATH);
+            std::wstring target(expanded);
+            // Strip surrounding quotes if present
+            if (target.size() >= 2 && target.front() == L'"' && target.back() == L'"') {
+                target = target.substr(1, target.size() - 2);
+            }
+
+            fs::path p(target);
+            std::wstring title = fs::path(subname).stem().wstring();
+            std::wstring key = to_lower_str(title);
+            std::error_code ec;
+            if (!title.empty() && !seen.contains(key) && fs::exists(p, ec)) {
+                Item item;
+                item.title = title;
+                item.target = target;
+                item.subtitle = L"App Path";
+                item.kind = SourceKind::App;
+                if (!is_excluded(config, item)) {
+                    seen.insert(key);
+                    out.push_back(std::move(item));
+                }
+            }
+        }
+        RegCloseKey(sub);
+    }
+    RegCloseKey(hkey);
+}
+
+void add_quick_folders_and_drives(std::vector<Item>& out, const AppConfig& config) {
+    struct FolderDef {
+        const wchar_t* title;
+        const wchar_t* target;
+        const wchar_t* kw;
+    };
+    static constexpr FolderDef kQuick[] = {
+        { L"Folder: Downloads",     L"shell:Downloads",        L"dir path downloads" },
+        { L"Folder: Desktop",       L"shell:Desktop",          L"dir path desktop" },
+        { L"Folder: Documents",     L"shell:Personal",         L"dir path docs" },
+        { L"Folder: Startup",       L"shell:Startup",          L"dir autostart boot" },
+        { L"Folder: AppData",       L"shell:AppData",          L"dir roaming config" },
+        { L"Folder: Local AppData", L"shell:Local AppData",    L"dir local config" },
+        { L"Folder: Recycle Bin",   L"shell:RecycleBinFolder", L"trash bin" },
+    };
+    for (const auto& f : kQuick) {
+        Item item;
+        item.title = f.title;
+        item.target = f.target;
+        item.subtitle = f.target;
+        item.keywords = f.kw;
+        item.kind = SourceKind::Tool;
+        if (!is_excluded(config, item)) out.push_back(std::move(item));
+    }
+
+    // Mounted logical drives (C:\, D:\, F:\, ...)
+    DWORD mask = GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        if ((mask & (1u << i)) == 0) continue;
+        wchar_t root[4] = { static_cast<wchar_t>(L'A' + i), L':', L'\\', L'\0' };
+        UINT dtype = GetDriveTypeW(root);
+        if (dtype != DRIVE_FIXED && dtype != DRIVE_REMOVABLE && dtype != DRIVE_REMOTE) continue;
+
+        wchar_t vol_name[128]{};
+        GetVolumeInformationW(root, vol_name, 128, nullptr, nullptr, nullptr, nullptr, 0);
+
+        Item item;
+        item.title = std::wstring(L"Drive ") + root;
+        if (vol_name[0] != L'\0') {
+            item.title += L" (" + std::wstring(vol_name) + L")";
+        }
+        item.target = root;
+        item.subtitle = root;
+        item.keywords = L"disk volume drive";
+        item.kind = SourceKind::Tool;
+        if (!is_excluded(config, item)) out.push_back(std::move(item));
+    }
+}
+
+void scan_ssh_config(std::vector<Item>& out, const AppConfig& config) {
+    if (!config.enable_ssh) return;
+    PWSTR profile = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &profile)) || !profile) return;
+    fs::path ssh_cfg = fs::path(profile) / L".ssh" / L"config";
+    CoTaskMemFree(profile);
+
+    std::ifstream f(ssh_cfg, std::ios::binary);
+    if (!f.is_open()) return;
+    std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::wstring content = utf8_to_wide(raw);
+
+    std::wstringstream ss(content);
+    std::wstring line;
+    std::unordered_set<std::wstring> seen;
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        size_t p = 0;
+        while (p < line.size() && iswspace(line[p])) ++p;
+        if (p >= line.size() || line[p] == L'#') continue;
+
+        std::wstringstream ls(line.substr(p));
+        std::wstring kw;
+        ls >> kw;
+        if (to_lower_str(kw) != L"host") continue;
+
+        std::wstring host;
+        while (ls >> host) {
+            if (host.find(L'*') != std::wstring::npos || host.find(L'?') != std::wstring::npos) continue;
+            std::wstring key = to_lower_str(host);
+            if (seen.contains(key)) continue;
+            seen.insert(key);
+
+            Item item;
+            item.title = L"SSH: " + host;
+            item.target = L"wt.exe";
+            item.args = L"ssh " + host;
+            item.subtitle = L"wt.exe ssh " + host;
+            item.keywords = L"ssh server remote terminal " + host;
+            item.kind = SourceKind::Ssh;
+            if (!is_excluded(config, item)) out.push_back(std::move(item));
+        }
+    }
+}
+
+void scan_repo_folders(std::vector<Item>& out, const AppConfig& config) {
+    for (const auto& parent : config.repo_folders) {
+        std::error_code ec;
+        fs::path root(parent);
+        if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) continue;
+        for (const auto& entry : fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            fs::path p = entry.path();
+            std::wstring name = p.filename().wstring();
+            if (name.empty() || name[0] == L'.') continue;
+
+            Item item;
+            item.title = name;
+            item.target = p.wstring();
+            item.workdir = p.wstring();
+            item.subtitle = p.wstring();
+            item.keywords = L"repo git project folder " + parent;
+            item.kind = SourceKind::Repo;
+            if (!is_excluded(config, item)) out.push_back(std::move(item));
+        }
+    }
+}
+
+void add_snippets_and_generators(std::vector<Item>& out, const AppConfig& config) {
+    // Built-in instant generators
+    struct GenDef {
+        const wchar_t* title;
+        const wchar_t* target;
+        const wchar_t* kw;
+    };
+    static constexpr GenDef kGens[] = {
+        { L"Generate UUID / GUID",        L"gen:uuid",      L"guid uuid random id copy" },
+        { L"Copy Timestamp (ISO-8601)",   L"gen:iso",       L"date time now utc copy" },
+        { L"Copy Timestamp (Unix Epoch)", L"gen:unix",      L"epoch seconds time now copy" },
+    };
+    for (const auto& g : kGens) {
+        Item item;
+        item.title = g.title;
+        item.target = g.target;
+        item.subtitle = L"Copies to clipboard";
+        item.keywords = g.kw;
+        item.kind = SourceKind::Snippet;
+        if (!is_excluded(config, item)) out.push_back(std::move(item));
+    }
+
+    for (const auto& s : config.snippets) {
+        if (!is_excluded(config, s)) out.push_back(s);
+    }
+}
+
+// Voidtools Everything IPC protocol structs (wire-compatible on x86 & x64).
+constexpr DWORD kEverythingCopyDataQueryW = 2;
+constexpr DWORD kEverythingIpcItemFolder  = 0x00000001;
+
+#pragma pack(push, 1)
+struct EverythingIpcQueryW {
+    DWORD reply_hwnd;
+    DWORD reply_copydata_message;
+    DWORD search_flags;
+    DWORD offset;
+    DWORD max_results;
+    wchar_t search_string[1];
+};
+
+struct EverythingIpcItemW {
+    DWORD flags;
+    DWORD filename_offset;
+    DWORD path_offset;
+};
+
+struct EverythingIpcListW {
+    DWORD totfolders;
+    DWORD totfiles;
+    DWORD totitems;
+    DWORD numfolders;
+    DWORD numfiles;
+    DWORD numitems;
+    DWORD offset;
+    EverythingIpcItemW items[1];
+};
+#pragma pack(pop)
+
+struct WinEnumCtx {
+    HWND self_hwnd;
+    const AppConfig* config;
+    std::vector<Item>* out;
+};
+
+BOOL CALLBACK enum_windows_cb(HWND hwnd, LPARAM lp) {
+    auto* ctx = reinterpret_cast<WinEnumCtx*>(lp);
+    if (hwnd == ctx->self_hwnd || !IsWindowVisible(hwnd)) return TRUE;
+
+    LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    if ((ex & WS_EX_TOOLWINDOW) != 0) return TRUE;
+
+    // Skip cloaked UWP background windows
+    BOOL cloaked = FALSE;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+        return TRUE;
+    }
+
+    int len = GetWindowTextLengthW(hwnd);
+    if (len <= 0) return TRUE;
+
+    std::wstring title(static_cast<size_t>(len), L'\0');
+    GetWindowTextW(hwnd, title.data(), len + 1);
+    if (title == L"Program Manager") return TRUE;
+
+    Item item;
+    item.title = std::move(title);
+    item.target = L"hwnd:" + std::to_wstring(reinterpret_cast<uintptr_t>(hwnd));
+    item.kind = SourceKind::Window;
+    item.hwnd_val = reinterpret_cast<uintptr_t>(hwnd);
+
+    if (!is_excluded(*ctx->config, item)) {
+        ctx->out->push_back(std::move(item));
+    }
+    return TRUE;
+}
+
+} // namespace
+
+std::vector<Item> build_static_index(const AppConfig& config) {
+    std::vector<Item> items;
+    items.reserve(512);
+
+    // 0. Built-in drill-down category menus + custom [menu:Name] submenus
+    auto add_group = [&](const std::wstring& title, const std::wstring& target, const std::wstring& kw) {
+        Item g;
+        g.title = title + L" \u00BB"; // Far-style '»'
+        g.subtitle = L"Open submenu";
+        g.target = target;
+        g.keywords = kw;
+        g.kind = SourceKind::Group;
+        if (!is_excluded(config, g)) {
+            items.push_back(std::move(g));
+        }
+    };
+
+    for (size_t i = 0; i < config.custom_menus.size(); ++i) {
+        const auto& m = config.custom_menus[i];
+        add_group(m.name, L"fire:menu:" + std::to_wstring(i), L"menu submenu group " + m.name);
+    }
+    if (config.enable_settings) {
+        add_group(L"Windows Settings", L"fire:scope:settings", L"settings control panel admin");
+    }
+    if (config.enable_system) {
+        add_group(L"System & Audio", L"fire:scope:system", L"volume mic power lock sleep restart shutdown");
+    }
+    if (!config.tool_folders.empty()) {
+        add_group(L"Tools Folder", L"fire:scope:tools", L"tools scripts folder");
+    }
+    if (config.enable_windows) {
+        add_group(L"Open Windows", L"fire:scope:windows", L"switch window tab");
+    }
+    if (config.enable_apps || config.enable_uwp) {
+        add_group(L"Installed Apps", L"fire:scope:apps", L"programs applications start menu");
+    }
+    if (config.enable_clipboard) {
+        add_group(L"Clipboard History", L"fire:scope:clip", L"clip copy paste history");
+    }
+    if (config.enable_processes) {
+        add_group(L"Process List", L"fire:scope:procs", L"kill task process pid ram");
+    }
+    if (config.enable_everything) {
+        add_group(L"Files (Everything)", L"fire:scope:files", L"everything search disk files folders");
+    }
+
+    // 1. Custom commands & Snippets/Generators
+    for (const auto& c : config.custom_items) {
+        if (!is_excluded(config, c)) {
+            items.push_back(c);
+        }
+    }
+    add_snippets_and_generators(items, config);
+
+    // 2. Custom tool folders ([folders], e.g. F:\tools), Repos ([repos]), SSH, Quick Folders
+    for (const auto& dir : config.tool_folders) {
+        scan_tool_folder(dir, items, config);
+    }
+    scan_repo_folders(items, config);
+    scan_ssh_config(items, config);
+    add_quick_folders_and_drives(items, config);
+
+    // 3. Start Menu + App Paths + UWP/Store apps
+    std::unordered_set<std::wstring> seen_apps;
+    if (config.enable_apps) {
+        scan_start_menu_folder(FOLDERID_Programs, items, seen_apps, config);
+        scan_start_menu_folder(FOLDERID_CommonPrograms, items, seen_apps, config);
+        scan_app_paths_key(HKEY_LOCAL_MACHINE, items, seen_apps, config);
+        scan_app_paths_key(HKEY_CURRENT_USER, items, seen_apps, config);
+    }
+    if (config.enable_uwp) {
+        scan_uwp_apps(items, seen_apps, config);
+    }
+
+    // 4. Windows Settings & Classic Admin tools
+    if (config.enable_settings) {
+        add_windows_settings(items, config);
+    }
+
+    // 5. System / Power actions
+    if (config.enable_system) {
+        add_system_actions(items, config);
+    }
+
+    return items;
+}
+
+std::vector<Item> enumerate_open_windows(HWND self_hwnd, const AppConfig& config) {
+    std::vector<Item> out;
+    if (!config.enable_windows) return out;
+    WinEnumCtx ctx{self_hwnd, &config, &out};
+    EnumWindows(&enum_windows_cb, reinterpret_cast<LPARAM>(&ctx));
+    return out;
+}
+
+std::vector<Item> enumerate_processes(const AppConfig& config) {
+    std::vector<Item> out;
+    if (!config.enable_processes) return out;
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return out;
+
+    DWORD self_pid = GetCurrentProcessId();
+    struct ProcRow {
+        std::wstring name;
+        DWORD        pid;
+        size_t       mem_mb;
+    };
+    std::vector<ProcRow> rows;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == 0 || pe.th32ProcessID == 4 || pe.th32ProcessID == self_pid) continue;
+            size_t mem_mb = 0;
+            HANDLE hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pe.th32ProcessID);
+            if (hproc) {
+                PROCESS_MEMORY_COUNTERS pmc{};
+                if (GetProcessMemoryInfo(hproc, &pmc, sizeof(pmc))) {
+                    mem_mb = pmc.WorkingSetSize / (1024 * 1024);
+                }
+                CloseHandle(hproc);
+            }
+            rows.push_back(ProcRow{pe.szExeFile, pe.th32ProcessID, mem_mb});
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    std::sort(rows.begin(), rows.end(), [](const ProcRow& a, const ProcRow& b) {
+        if (a.mem_mb != b.mem_mb) return a.mem_mb > b.mem_mb;
+        return a.name < b.name;
+    });
+
+    out.reserve(rows.size());
+    for (const auto& r : rows) {
+        Item item;
+        item.title = r.name + L"  [" + std::to_wstring(r.mem_mb) + L" MB · PID " + std::to_wstring(r.pid) + L"]";
+        item.target = L"Kill PID " + std::to_wstring(r.pid) + L" (" + r.name + L")";
+        item.subtitle = item.target;
+        item.keywords = L"kill proc " + r.name;
+        item.kind = SourceKind::Proc;
+        item.pid = r.pid;
+        if (!is_excluded(config, item)) {
+            out.push_back(std::move(item));
+        }
+    }
+    return out;
+}
+
+bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results) {
+    HWND everything_hwnd = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
+    if (!everything_hwnd) return false;
+
+    size_t query_chars = query.size();
+    size_t buf_bytes = sizeof(EverythingIpcQueryW) + query_chars * sizeof(wchar_t);
+    std::vector<uint8_t> buf(buf_bytes, 0);
+
+    auto* q = reinterpret_cast<EverythingIpcQueryW*>(buf.data());
+    q->reply_hwnd = static_cast<DWORD>(reinterpret_cast<uintptr_t>(reply_hwnd));
+    q->reply_copydata_message = kEverythingReplyId;
+    q->search_flags = 0;
+    q->offset = 0;
+    q->max_results = static_cast<DWORD>(max_results);
+    if (!query.empty()) {
+        memcpy(q->search_string, query.data(), query_chars * sizeof(wchar_t));
+    }
+    q->search_string[query_chars] = L'\0';
+
+    COPYDATASTRUCT cds{};
+    cds.dwData = kEverythingCopyDataQueryW;
+    cds.cbData = static_cast<DWORD>(buf.size());
+    cds.lpData = buf.data();
+
+    DWORD_PTR result = 0;
+    LRESULT ok = SendMessageTimeoutW(
+        everything_hwnd,
+        WM_COPYDATA,
+        reinterpret_cast<WPARAM>(reply_hwnd),
+        reinterpret_cast<LPARAM>(&cds),
+        SMTO_ABORTIFHUNG | SMTO_NORMAL,
+        150,
+        &result);
+    return ok != 0;
+}
+
+std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config) {
+    std::vector<Item> results;
+    if (!cds || cds->dwData != kEverythingReplyId || !cds->lpData) return results;
+    if (cds->cbData < sizeof(EverythingIpcListW)) return results;
+
+    const auto* base = static_cast<const uint8_t*>(cds->lpData);
+    const auto* list = reinterpret_cast<const EverythingIpcListW*>(base);
+
+    DWORD count = list->numitems;
+    if (count > static_cast<DWORD>(config.everything_max)) {
+        count = static_cast<DWORD>(config.everything_max);
+    }
+
+    results.reserve(count);
+    for (DWORD i = 0; i < count; ++i) {
+        const auto& entry = list->items[i];
+        if (entry.filename_offset >= cds->cbData || entry.path_offset >= cds->cbData) continue;
+
+        const wchar_t* name = reinterpret_cast<const wchar_t*>(base + entry.filename_offset);
+        const wchar_t* path = reinterpret_cast<const wchar_t*>(base + entry.path_offset);
+
+        std::wstring full_path(path);
+        if (!full_path.empty() && full_path.back() != L'\\' && full_path.back() != L'/') {
+            full_path.push_back(L'\\');
+        }
+        full_path += name;
+
+        Item item;
+        item.title = name;
+        item.subtitle = path;
+        item.target = full_path;
+        item.kind = SourceKind::File;
+        if ((entry.flags & kEverythingIpcItemFolder) != 0) {
+            item.keywords = L"folder dir directory";
+        }
+
+        if (!is_excluded(config, item)) {
+            results.push_back(std::move(item));
+        }
+    }
+
+    return results;
+}
+
+} // namespace fire

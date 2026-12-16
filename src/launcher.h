@@ -1,0 +1,43 @@
+#pragma once
+
+#include "types.h"
+#include <string>
+
+namespace fire {
+
+enum class SpecialAction {
+    None,
+    KeepOpen,
+    RefreshProcs,
+    OpenConfig,
+    Reload,
+    Exit,
+};
+
+struct VolumeState {
+    int  percent = -1; // -1 if unavailable
+    bool muted = false;
+};
+
+// Reads or adjusts master audio endpoint volume.
+VolumeState get_system_volume();
+VolumeState adjust_system_volume(int delta_percent, bool toggle_mute);
+
+// Reads or toggles default microphone mute state (-1 unavailable, 0 live, 1 muted).
+int get_mic_mute();
+int toggle_mic_mute();
+
+// Auto-start with Windows (HKCU\...\Run).
+bool is_autostart_enabled();
+bool toggle_autostart();
+
+// Sends Ctrl+V to the newly focused window (for direct paste from Clip/Snippet).
+void send_ctrl_v();
+
+// Executes an Item (or returns a SpecialAction if it's a built-in fire:* command).
+SpecialAction execute_item(const Item& item, bool run_as_admin = false, int volume_step = 5);
+
+// Executes a raw shell command (triggered via '> command').
+void execute_shell_command(const std::wstring& cmd, bool run_as_admin = false);
+
+} // namespace fire

@@ -1,0 +1,45 @@
+#pragma once
+
+#include "types.h"
+#include <windows.h>
+#include <string>
+#include <vector>
+
+namespace fire {
+
+// Custom reply_copydata_message ID for Everything WM_COPYDATA responses.
+constexpr DWORD kEverythingReplyId = 0x46495245; // 'FIRE'
+
+// Zero-CPU directory change detector using FindFirstChangeNotificationW.
+// Call poll_changed() when opening the popup to detect if any watched folder changed.
+class FolderWatcher {
+public:
+    FolderWatcher() = default;
+    ~FolderWatcher();
+    FolderWatcher(const FolderWatcher&) = delete;
+    FolderWatcher& operator=(const FolderWatcher&) = delete;
+
+    void reset(const std::vector<std::wstring>& folders);
+    bool poll_changed();
+
+private:
+    void clear();
+    std::vector<HANDLE> handles_;
+};
+
+// Builds the full static index (Custom + Tool Folders + Start Menu + UWP + Settings + Admin + System).
+std::vector<Item> build_static_index(const AppConfig& config);
+
+// Enumerates currently open top-level application windows (excluding `self_hwnd`).
+std::vector<Item> enumerate_open_windows(HWND self_hwnd, const AppConfig& config);
+
+// Enumerates running processes sorted by memory usage (descending).
+std::vector<Item> enumerate_processes(const AppConfig& config);
+
+// Sends a non-blocking IPC search query to Voidtools Everything (if running).
+bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results);
+
+// Parses a WM_COPYDATA reply from Everything into File Items (filtered by config.exclude_patterns).
+std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config);
+
+} // namespace fire

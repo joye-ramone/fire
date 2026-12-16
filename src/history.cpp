@@ -1,0 +1,217 @@
+#include "history.h"
+#include "config.h"
+
+#include <windows.h>
+#include <algorithm>
+#include <chrono>
+#include <cwctype>
+#include <fstream>
+#include <sstream>
+
+namespace fire {
+
+namespace {
+
+int64_t now_unix_sec() {
+    using namespace std::chrono;
+    return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+}
+
+std::wstring normalize_key(const std::wstring& s) {
+    std::wstring r = s;
+    for (auto& ch : r) ch = static_cast<wchar_t>(towlower(ch));
+    return r;
+}
+
+} // namespace
+
+std::wstring get_history_path() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring path(buf);
+    size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+        path = path.substr(0, slash + 1);
+    }
+    return path + L"fire_history.tsv";
+}
+
+void HistoryStore::load(const std::wstring& path) {
+    path_ = path;
+    entries_.clear();
+
+    std::ifstream f(path_, std::ios::binary);
+    if (!f.is_open()) return;
+
+    std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::wstring content = utf8_to_wide(raw);
+    std::wstringstream ss(content);
+    std::wstring line;
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        if (line.empty()) continue;
+
+        size_t t1 = line.find(L'\t');
+        if (t1 == std::wstring::npos) continue;
+        size_t t2 = line.find(L'\t', t1 + 1);
+        if (t2 == std::wstring::npos) continue;
+
+        try {
+            int count = std::stoi(line.substr(0, t1));
+            int64_t ts = std::stoll(line.substr(t1 + 1, t2 - t1 - 1));
+            std::wstring key = normalize_key(line.substr(t2 + 1));
+            if (!key.empty() && count > 0) {
+                entries_[key] = HistoryEntry{count, ts};
+            }
+        } catch (...) {}
+    }
+}
+
+void HistoryStore::save() const {
+    if (path_.empty()) return;
+    std::ofstream f(path_, std::ios::binary | std::ios::trunc);
+    if (!f.is_open()) return;
+
+    for (const auto& [key, e] : entries_) {
+        std::wstring line = std::to_wstring(e.count) + L"\t" +
+                            std::to_wstring(e.last_used) + L"\t" + key + L"\n";
+        std::string utf8 = wide_to_utf8(line);
+        f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+    }
+}
+
+void HistoryStore::record_launch(const std::wstring& key) {
+    std::wstring nk = normalize_key(key);
+    if (nk.empty()) return;
+    auto& e = entries_[nk];
+    e.count += 1;
+    e.last_used = now_unix_sec();
+    save();
+}
+
+int HistoryStore::compute_frecency(const std::wstring& key) const {
+    auto it = entries_.find(normalize_key(key));
+    if (it == entries_.end()) return 0;
+
+    int64_t age_sec = std::max<int64_t>(0, now_unix_sec() - it->second.last_used);
+    int recency_bonus = 0;
+    if (age_sec < 3600)           recency_bonus = 25; // last hour
+    else if (age_sec < 86400)     recency_bonus = 18; // last day
+    else if (age_sec < 7 * 86400) recency_bonus = 10; // last week
+    else if (age_sec < 30 * 86400) recency_bonus = 4; // last month
+
+    return std::min(100, it->second.count * 6) + recency_bonus;
+}
+
+int64_t HistoryStore::get_last_used(const std::wstring& key) const {
+    auto it = entries_.find(normalize_key(key));
+    return (it != entries_.end()) ? it->second.last_used : 0;
+}
+
+void HistoryStore::apply_to_items(std::vector<Item>& items) const {
+    for (auto& item : items) {
+        if (!item.target.empty()) {
+            item.frecency = compute_frecency(item_history_key(item));
+        }
+    }
+}
+
+std::wstring get_clipboard_history_path() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring path(buf);
+    size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+        path = path.substr(0, slash + 1);
+    }
+    return path + L"fire_clipboard.tsv";
+}
+
+std::wstring make_clip_preview(const std::wstring& text) {
+    std::wstring preview;
+    preview.reserve(std::min<size_t>(text.size(), 120));
+    bool prev_ws = true;
+    for (wchar_t c : text) {
+        if (c == L'\r' || c == L'\n' || c == L'\t' || c == L' ') {
+            if (!prev_ws) { preview.push_back(L' '); prev_ws = true; }
+        } else {
+            preview.push_back(c);
+            prev_ws = false;
+        }
+        if (preview.size() >= 120) break;
+    }
+    return preview;
+}
+
+static std::wstring escape_clip(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s) {
+        switch (c) {
+            case L'\\': out += L"\\\\"; break;
+            case L'\n': out += L"\\n";  break;
+            case L'\r': out += L"\\r";  break;
+            case L'\t': out += L"\\t";  break;
+            default:    out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+static std::wstring unescape_clip(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == L'\\' && i + 1 < s.size()) {
+            ++i;
+            switch (s[i]) {
+                case L'n':  out.push_back(L'\n'); break;
+                case L'r':  out.push_back(L'\r'); break;
+                case L't':  out.push_back(L'\t'); break;
+                case L'\\': out.push_back(L'\\'); break;
+                default:    out.push_back(s[i]);  break;
+            }
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
+}
+
+std::vector<Item> load_clipboard_history(const std::wstring& path) {
+    std::vector<Item> clips;
+    std::ifstream f(path, std::ios::binary);
+    if (!f.is_open()) return clips;
+
+    std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::wstring content = utf8_to_wide(raw);
+    std::wstringstream ss(content);
+    std::wstring line;
+    while (std::getline(ss, line) && clips.size() < 50) {
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        if (line.empty()) continue;
+        std::wstring text = unescape_clip(line);
+        if (text.empty()) continue;
+
+        Item item;
+        item.title = make_clip_preview(text);
+        item.subtitle = item.title;
+        item.target = std::move(text);
+        item.kind = SourceKind::Clip;
+        clips.push_back(std::move(item));
+    }
+    return clips;
+}
+
+void save_clipboard_history(const std::wstring& path, const std::vector<Item>& clips) {
+    if (path.empty()) return;
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f.is_open()) return;
+    for (const auto& c : clips) {
+        if (c.target.empty()) continue;
+        std::string utf8 = wide_to_utf8(escape_clip(c.target) + L"\n");
+        f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+    }
+}
+
+} // namespace fire
