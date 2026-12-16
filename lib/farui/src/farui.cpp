@@ -38,6 +38,8 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = &PopupWindow::wnd_proc;
     wc.hInstance = hinst_;
+    wc.hIcon = LoadIconW(hinst_, MAKEINTRESOURCEW(101));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hinst_, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = class_name;

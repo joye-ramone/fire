@@ -28,6 +28,7 @@ add_executable(fire WIN32
     src/sources.cpp
     src/launcher.cpp
     src/ui.cpp
+    src/fire.rc
 )
 
 if(MSVC)

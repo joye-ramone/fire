@@ -316,7 +316,9 @@ void LauncherWindow::add_tray_icon() {
     nid.uID = 1;
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = kMsgTray;
-    nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    HICON ico = static_cast<HICON>(LoadImageW(
+        GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
+    nid.hIcon = ico ? ico : LoadIconW(nullptr, IDI_APPLICATION);
     wcscpy_s(nid.szTip, L"Fire Launcher (Alt+Space)");
     Shell_NotifyIconW(NIM_ADD, &nid);
 }
