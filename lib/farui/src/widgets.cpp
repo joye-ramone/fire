@@ -13,7 +13,8 @@ void draw_text_input(Canvas& cv, const Rect& area,
     cv.fill_rect(area, t.input_bg);
 
     Rect inner = area.inset(8.0f * s, 0.0f);
-    Rect prompt_rc = inner.split_left(20.0f * s);
+    float prompt_w = std::max(20.0f * s, cv.measure_text_width(prompt, FontRole::Main) + 8.0f * s);
+    Rect prompt_rc = inner.split_left(prompt_w);
     cv.text(prompt_rc, prompt, t.prompt_fg, FontRole::Main);
 
     if (!counter.empty()) {
@@ -36,13 +37,24 @@ std::vector<Rect> draw_tab_bar(Canvas& cv, const Rect& area,
     std::vector<Rect> hitboxes;
     hitboxes.reserve(tabs.size());
 
-    float tx = area.x + 8.0f * s;
     float hpad = std::round(6.0f * s);
+    float gap = 2.0f * s;
+    std::vector<float> text_widths;
+    text_widths.reserve(tabs.size());
+    float total_w = 0.0f;
+    for (size_t ti = 0; ti < tabs.size(); ++ti) {
+        std::wstring combined = tabs[ti].key_prefix + tabs[ti].label;
+        float text_w = cv.measure_text_width(combined, FontRole::Small);
+        text_widths.push_back(text_w);
+        total_w += text_w + hpad * 2.0f;
+        if (ti + 1 < tabs.size()) total_w += gap;
+    }
+
+    float tx = std::max(area.x + 8.0f * s, std::round(area.x + (area.w - total_w) * 0.5f));
 
     for (int ti = 0; ti < static_cast<int>(tabs.size()); ++ti) {
         const auto& tab = tabs[ti];
-        std::wstring combined = tab.key_prefix + tab.label;
-        float text_w = cv.measure_text_width(combined, FontRole::Small);
+        float text_w = text_widths[ti];
         float tw = text_w + hpad * 2.0f;
         Rect trc{ tx, area.y + 1.0f * s, tw, std::max(1.0f, area.h - 2.0f * s) };
         hitboxes.push_back(trc);
@@ -58,8 +70,9 @@ std::vector<Rect> draw_tab_bar(Canvas& cv, const Rect& area,
         cv.text_prefix_accent(text_rc, tab.key_prefix, tab.label,
                               active ? t.sel_fg : t.prompt_fg,
                               active ? t.title_fg : t.item_dim_fg,
-                              FontRole::Small);
-        tx += tw + 2.0f * s;
+                              FontRole::Small, tab.accel_idx,
+                              active ? 0xFF7070 : 0xFF5555);
+        tx += tw + gap;
     }
     return hitboxes;
 }
@@ -72,8 +85,8 @@ void draw_list_view(Canvas& cv, const Rect& area,
     float s = cv.dpi_scale();
 
     if (visible_rows.empty()) {
-        Rect rc{ area.x + 28.0f * s, area.y, std::max(40.0f, area.w - 36.0f * s), row_h };
-        cv.text(rc, empty_message, t.item_dim_fg, FontRole::Main);
+        Rect rc{ area.x + 8.0f * s, area.y, std::max(40.0f, area.w - 16.0f * s), area.h };
+        cv.text(rc, empty_message, t.item_dim_fg, FontRole::Main, Align::Center, true);
         return;
     }
 
@@ -210,10 +223,14 @@ void draw_hotkeys_list(Canvas& cv, const Rect& area,
 
     for (const auto& hk : entries) {
         if (y + row_h > area.bottom() + 2.0f) break;
-        Rect r{ area.x, y, area.w, row_h };
-        Rect krc = r.split_left(kw);
-        cv.text(krc, hk.key, t.match_fg, FontRole::Small, Align::Left);
-        cv.text(r, hk.desc, t.item_fg, FontRole::Small, Align::Left, true);
+        if (hk.key == L"---") {
+            cv.section_divider(area.left(), area.right(), y + row_h * 0.5f, hk.desc);
+        } else {
+            Rect r{ area.x, y, area.w, row_h };
+            Rect krc = r.split_left(kw);
+            cv.text(krc, hk.key, t.match_fg, FontRole::Small, Align::Left);
+            cv.text(r, hk.desc, t.item_fg, FontRole::Small, Align::Left, true);
+        }
         y += row_h;
     }
 }

@@ -141,6 +141,12 @@ void PopupWindow::configure(const Theme& theme, int width, int max_visible) {
     }
 }
 
+void PopupWindow::set_topmost(bool topmost) {
+    main_win_.set_topmost(topmost);
+    help_win_.set_topmost(topmost);
+    info_win_.set_topmost(topmost);
+}
+
 void PopupWindow::compute_metrics(int& out_w, int& out_h) const {
     float s = main_win_.dpi_scale();
     float row_h = std::round((theme_.font_size + 9.0f) * s);
@@ -148,7 +154,7 @@ void PopupWindow::compute_metrics(int& out_w, int& out_h) const {
     float tab_h = std::round((theme_.font_size + 6.0f) * s);
     float status_h = std::max(std::round(38.0f * s), std::round((theme_.font_size + 3.0f) * 2.0f * s));
 
-    int rows = std::max(1, std::min(static_cast<int>(vm_.visible_rows.size()), max_visible_));
+    int rows = vm_.visible_rows.empty() ? 3 : std::min(static_cast<int>(vm_.visible_rows.size()), max_visible_);
     float b1 = std::round((theme_.font_size * 0.65f) * s) + 0.5f;
     float b2 = b1 + std::round(3.0f * s);
 
@@ -299,7 +305,7 @@ void PopupWindow::paint_main(Canvas& cv, const Rect& bounds) {
 
     // 1. Input bar
     Rect input_rc = body.split_top(input_h, 4.0f * s);
-    draw_text_input(cv, input_rc, vm_.query, vm_.counter, L">", cursor_on_);
+    draw_text_input(cv, input_rc, vm_.query, vm_.counter, vm_.prompt.empty() ? L">" : vm_.prompt, cursor_on_);
     cv.hline(box.b2, bounds.right() - box.b2, input_rc.bottom() + 2.0f * s, theme_.border);
 
     // 2. Tab strip or submenu breadcrumb

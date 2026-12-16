@@ -35,6 +35,13 @@ enum class ScopeFilter {
     Services, // Drill-down / "svc:" ("Windows Services »")
 };
 
+enum class ActiveMode {
+    None,  // Normal launcher (prompt '>')
+    Shell, // Alt+? — Shell runner (prompt '?')
+    Calc,  // Alt+= — Calculator & Unit Converter (prompt '=')
+    Path,  // Alt+\ — Live Path Browser (prompt '\')
+};
+
 class LauncherWindow {
 public:
     LauncherWindow() = default;
@@ -69,6 +76,8 @@ private:
     void start_prewarm_recent_icons();
     void refresh_sysinfo();
     void capture_clipboard_text();
+    void record_shell_history(const std::wstring& cmd);
+    void record_calc_history(const std::wstring& expr, const std::wstring& val);
     void open_quick_actions();
     void close_quick_actions();
     void execute_quick_action(const Item& act_item);
@@ -92,6 +101,7 @@ private:
 
     // Data & State
     HistoryStore             history_;
+    ModeHistory              mode_history_;
     FolderWatcher            folder_watcher_;
     std::vector<Item>        static_items_;
     std::vector<Item>        window_items_;
@@ -144,6 +154,7 @@ private:
     int               saved_selected_ = 0;
     int               saved_scroll_top_ = 0;
     ScopeFilter       scope_ = ScopeFilter::Recent;
+    ActiveMode        active_mode_ = ActiveMode::None;
     int               active_menu_idx_ = -1;
     bool              action_mode_ = false;
     Item              action_target_;

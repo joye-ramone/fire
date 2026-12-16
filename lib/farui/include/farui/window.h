@@ -47,6 +47,7 @@ public:
                 int icon_resource_id = 0);
 
     void set_theme(const Theme& theme);
+    void set_topmost(bool topmost);
     void set_bounds(int x, int y, int w, int h, bool show = true, bool activate = true);
     void show_centered(int width, int height, float top_ratio = 0.16f);
     void hide();
@@ -55,6 +56,7 @@ public:
 
     HWND  hwnd() const { return hwnd_; }
     bool  is_visible() const { return visible_; }
+    bool  is_focused() const { return focused_; }
     float dpi_scale() const { return dpi_scale_; }
     int   width() const { return win_w_; }
     int   height() const { return win_h_; }
@@ -71,6 +73,8 @@ private:
     Canvas       canvas_;
 
     bool  visible_ = false;
+    bool  topmost_ = true;
+    bool  focused_ = true;
     float dpi_scale_ = 1.0f;
     int   win_x_ = 0;
     int   win_y_ = 0;

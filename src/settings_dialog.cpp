@@ -100,6 +100,8 @@ void SettingsDialog::open(HINSTANCE hinst,
         { L"Left Hotkeys Panel",     L"show_hotkeys",       5, cfg.show_hotkeys,      {} },
         { L"Right SysInfo Panel",    L"show_sysinfo",       6, cfg.show_sysinfo,      {} },
         { L"Selected Item Icon",     L"show_selected_icon", 14, cfg.show_selected_icon, {} },
+        { L"Always On Top",          L"always_on_top",      0, cfg.always_on_top,     {} },
+        { L"Quick Tab Prefixes",     L"enable_tab_prefixes", 0, cfg.enable_tab_prefixes, {} },
     };
     focus_idx_ = 0;
 
@@ -184,7 +186,7 @@ void SettingsDialog::open(HINSTANCE hinst,
         };
 
         if (!win_.create(hinst, L"FireSettingsDialogClass", L"Fire Settings",
-                         farui::WindowMode::App, 720, 590, std::move(ev), nullptr, 101)) {
+                         farui::WindowMode::App, 760, 650, std::move(ev), nullptr, 101)) {
             return;
         }
         created_ = true;
@@ -192,8 +194,8 @@ void SettingsDialog::open(HINSTANCE hinst,
 
     win_.set_theme(theme_);
     float s = win_.dpi_scale();
-    win_.show_centered(static_cast<int>(std::round(720.0f * s)),
-                       static_cast<int>(std::round(590.0f * s)), 0.12f);
+    win_.show_centered(static_cast<int>(std::round(760.0f * s)),
+                       static_cast<int>(std::round(650.0f * s)), 0.09f);
 }
 
 void SettingsDialog::close() {
@@ -336,11 +338,13 @@ void SettingsDialog::on_keydown(WPARAM vk, bool is_syskey) {
             theme_.font_size = static_cast<float>(font_size_);
             win_.set_theme(theme_);
         } else if (focus_idx_ >= 7 && focus_idx_ < 7 + n_checks) {
-            int half = (n_checks + 1) / 2;
+            constexpr int kLeftCount = 11; // 11 Sources on left, remaining UI & Behavior on right
             int idx = focus_idx_ - 7;
-            int next_idx = idx + dir * half;
-            if (next_idx >= 0 && next_idx < n_checks) {
-                focus_idx_ = 7 + next_idx;
+            if (dir > 0 && idx < kLeftCount && n_checks > kLeftCount) {
+                int right_count = n_checks - kLeftCount;
+                focus_idx_ = 7 + kLeftCount + std::min(idx, right_count - 1);
+            } else if (dir < 0 && idx >= kLeftCount) {
+                focus_idx_ = 7 + std::min(idx - kLeftCount, kLeftCount - 1);
             }
         } else {
             focus_idx_ = (focus_idx_ + dir + total) % total;
@@ -352,6 +356,7 @@ void SettingsDialog::on_keydown(WPARAM vk, bool is_syskey) {
 }
 
 void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
+    const auto& t = cv.theme();
     float s = cv.dpi_scale();
     auto box = cv.double_box(bounds, L" FIRE SETTINGS ",
                              L" Arrows/Tab:Move  Space:Toggle  Enter:Select  Esc:Cancel ",
@@ -359,7 +364,7 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
     close_rc_ = box.close_rect;
 
     farui::Rect inner = box.inner.inset(12.0f * s, 10.0f * s);
-    float row_h = std::round((theme_.font_size + 7.0f) * s);
+    float row_h = std::round((t.font_size + 7.0f) * s);
 
     // 1. Theme Preset section (Radio Group)
     cv.section_divider(inner.left(), inner.right(), inner.top() + 6.0f * s, L" Theme Preset ", L"[-]");
@@ -376,16 +381,16 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
     inner.split_top(16.0f * s);
     farui::Rect hk_row = inner.split_top(row_h + 4.0f * s, 10.0f * s);
     farui::Rect hk_lbl = hk_row.split_left(96.0f * s, 8.0f * s);
-    cv.text(hk_lbl, L"Hotkey:", theme_.item_fg, farui::FontRole::Main);
+    cv.text(hk_lbl, L"Hotkey:", t.item_fg, farui::FontRole::Main);
     hotkey_rect_ = hk_row;
     bool hk_foc = (focus_idx_ == 4);
-    cv.fill_rect(hotkey_rect_, hk_foc ? theme_.sel_bg : theme_.input_bg);
-    cv.stroke_rect(hotkey_rect_, recording_hotkey_ ? theme_.match_fg : (hk_foc ? theme_.prompt_fg : theme_.border), 1.0f);
+    cv.fill_rect(hotkey_rect_, hk_foc ? t.sel_bg : t.input_bg);
+    cv.stroke_rect(hotkey_rect_, recording_hotkey_ ? t.match_fg : (hk_foc ? t.prompt_fg : t.border), 1.0f);
     std::wstring hk_text = recording_hotkey_
         ? L"  Press new hotkey combo... (Esc to cancel)"
         : (L"  " + format_hotkey(hotkey_mods_, hotkey_vk_) + L"   (Enter / Click to change)");
     cv.text(hotkey_rect_, hk_text,
-            recording_hotkey_ ? theme_.match_fg : (hk_foc ? theme_.sel_fg : theme_.item_fg),
+            recording_hotkey_ ? t.match_fg : (hk_foc ? t.sel_fg : t.item_fg),
             farui::FontRole::Main);
 
     // 3. Main Font & Size section
@@ -393,53 +398,53 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
     inner.split_top(16.0f * s);
     farui::Rect font_row = inner.split_top(row_h + 4.0f * s, 10.0f * s);
     farui::Rect f_lbl = font_row.split_left(96.0f * s, 8.0f * s);
-    cv.text(f_lbl, L"Font:", theme_.item_fg, farui::FontRole::Main);
+    cv.text(f_lbl, L"Font:", t.item_fg, farui::FontRole::Main);
 
     farui::Rect size_part = font_row.split_right(168.0f * s, 14.0f * s);
     font_box_rc_ = font_row;
     bool f_foc = (focus_idx_ == 5);
-    cv.fill_rect(font_box_rc_, f_foc ? theme_.sel_bg : theme_.input_bg);
-    cv.stroke_rect(font_box_rc_, f_foc ? theme_.prompt_fg : theme_.border, 1.0f);
+    cv.fill_rect(font_box_rc_, f_foc ? t.sel_bg : t.input_bg);
+    cv.stroke_rect(font_box_rc_, f_foc ? t.prompt_fg : t.border, 1.0f);
     font_prev_rc_ = { font_box_rc_.x, font_box_rc_.y, 28.0f * s, font_box_rc_.h };
     font_next_rc_ = { font_box_rc_.right() - 28.0f * s, font_box_rc_.y, 28.0f * s, font_box_rc_.h };
     farui::Rect font_mid{ font_prev_rc_.right(), font_box_rc_.y,
                           std::max(10.0f, font_next_rc_.x - font_prev_rc_.right()), font_box_rc_.h };
-    cv.text(font_prev_rc_, L"<", f_foc ? theme_.match_fg : theme_.prompt_fg, farui::FontRole::Main, farui::Align::Center);
-    cv.text(font_next_rc_, L">", f_foc ? theme_.match_fg : theme_.prompt_fg, farui::FontRole::Main, farui::Align::Center);
+    cv.text(font_prev_rc_, L"<", f_foc ? t.match_fg : t.prompt_fg, farui::FontRole::Main, farui::Align::Center);
+    cv.text(font_next_rc_, L">", f_foc ? t.match_fg : t.prompt_fg, farui::FontRole::Main, farui::Align::Center);
     std::wstring cur_font = (font_idx_ >= 0 && font_idx_ < static_cast<int>(fonts_.size()))
-                                ? fonts_[font_idx_] : theme_.font_name;
-    cv.text(font_mid, cur_font, f_foc ? theme_.sel_fg : theme_.item_fg, farui::FontRole::Main, farui::Align::Center, true);
+                                ? fonts_[font_idx_] : t.font_name;
+    cv.text(font_mid, cur_font, f_foc ? t.sel_fg : t.item_fg, farui::FontRole::Main, farui::Align::Center, true);
 
     farui::Rect sz_lbl = size_part.split_left(52.0f * s, 4.0f * s);
-    cv.text(sz_lbl, L"Size:", theme_.item_fg, farui::FontRole::Main);
+    cv.text(sz_lbl, L"Size:", t.item_fg, farui::FontRole::Main);
     size_box_rc_ = size_part;
     bool s_foc = (focus_idx_ == 6);
-    cv.fill_rect(size_box_rc_, s_foc ? theme_.sel_bg : theme_.input_bg);
-    cv.stroke_rect(size_box_rc_, s_foc ? theme_.prompt_fg : theme_.border, 1.0f);
+    cv.fill_rect(size_box_rc_, s_foc ? t.sel_bg : t.input_bg);
+    cv.stroke_rect(size_box_rc_, s_foc ? t.prompt_fg : t.border, 1.0f);
     size_dec_rc_ = { size_box_rc_.x, size_box_rc_.y, 26.0f * s, size_box_rc_.h };
     size_inc_rc_ = { size_box_rc_.right() - 26.0f * s, size_box_rc_.y, 26.0f * s, size_box_rc_.h };
     farui::Rect size_mid{ size_dec_rc_.right(), size_box_rc_.y,
                           std::max(10.0f, size_inc_rc_.x - size_dec_rc_.right()), size_box_rc_.h };
-    cv.text(size_dec_rc_, L"-", s_foc ? theme_.match_fg : theme_.prompt_fg, farui::FontRole::Main, farui::Align::Center);
-    cv.text(size_inc_rc_, L"+", s_foc ? theme_.match_fg : theme_.prompt_fg, farui::FontRole::Main, farui::Align::Center);
-    cv.text(size_mid, std::to_wstring(font_size_), s_foc ? theme_.sel_fg : theme_.item_fg,
+    cv.text(size_dec_rc_, L"-", s_foc ? t.match_fg : t.prompt_fg, farui::FontRole::Main, farui::Align::Center);
+    cv.text(size_inc_rc_, L"+", s_foc ? t.match_fg : t.prompt_fg, farui::FontRole::Main, farui::Align::Center);
+    cv.text(size_mid, std::to_wstring(font_size_), s_foc ? t.sel_fg : t.item_fg,
             farui::FontRole::Main, farui::Align::Center);
 
-    // 4. Sources & Panels Checkboxes (2-column Far layout)
-    cv.section_divider(inner.left(), inner.right(), inner.top() + 4.0f * s, L" Sources & Panels ", L"[-]");
-    inner.split_top(16.0f * s);
-
-    // Reserve bottom button bar
+    // 4. Sources (left) vs UI & Behavior (right) Checkboxes
     farui::Rect btn_row = inner.split_bottom(std::round(30.0f * s), 10.0f * s);
-    cv.hline(box.inner.left(), box.inner.right(), btn_row.top() - 5.0f * s, theme_.border);
+    cv.hline(box.inner.left(), box.inner.right(), btn_row.top() - 5.0f * s, t.border);
 
-    auto cols = farui::SplitPane::horizontal(inner, 0.50f, 12.0f * s);
-    cv.vline(cols.divider_pos, inner.top(), inner.bottom(), theme_.item_dim_fg);
+    auto cols = farui::SplitPane::horizontal(inner, 0.52f, 14.0f * s);
+    cv.section_divider(cols.first.left(), cols.first.right(), inner.top() + 4.0f * s, L" Sources ", L"[-]");
+    cv.section_divider(cols.second.left(), cols.second.right(), inner.top() + 4.0f * s, L" UI & Behavior ", L"[-]");
+    cols.first.split_top(18.0f * s);
+    cols.second.split_top(18.0f * s);
+    cv.vline(cols.divider_pos, inner.top() + 14.0f * s, inner.bottom(), t.item_dim_fg);
 
-    size_t half = (checks_.size() + 1) / 2;
+    constexpr size_t kSourceCount = 11;
     for (size_t i = 0; i < checks_.size(); ++i) {
-        bool left_col = (i < half);
-        size_t r = left_col ? i : (i - half);
+        bool left_col = (i < kSourceCount);
+        size_t r = left_col ? i : (i - kSourceCount);
         const farui::Rect& col = left_col ? cols.first : cols.second;
         checks_[i].hitbox = { col.x, col.y + r * row_h, col.w, row_h };
         farui::draw_checkbox(cv, checks_[i].hitbox, checks_[i].value, checks_[i].label,
@@ -467,9 +472,9 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
     btn_ini_    = { bx + w1 + gap, btn_row.y, w2, btn_row.h };
     btn_cancel_ = { bx + w1 + w2 + gap * 2.0f, btn_row.y, w3, btn_row.h };
 
-    cv.text(btn_save_,   s_save, focus_idx_ == base_btn + 0 ? theme_.match_fg : theme_.item_fg, farui::FontRole::Main, farui::Align::Center);
-    cv.text(btn_ini_,    s_ini,  focus_idx_ == base_btn + 1 ? theme_.match_fg : theme_.item_fg, farui::FontRole::Main, farui::Align::Center);
-    cv.text(btn_cancel_, s_can,  focus_idx_ == base_btn + 2 ? theme_.match_fg : theme_.item_fg, farui::FontRole::Main, farui::Align::Center);
+    cv.text(btn_save_,   s_save, focus_idx_ == base_btn + 0 ? t.match_fg : t.item_fg, farui::FontRole::Main, farui::Align::Center);
+    cv.text(btn_ini_,    s_ini,  focus_idx_ == base_btn + 1 ? t.match_fg : t.item_fg, farui::FontRole::Main, farui::Align::Center);
+    cv.text(btn_cancel_, s_can,  focus_idx_ == base_btn + 2 ? t.match_fg : t.item_fg, farui::FontRole::Main, farui::Align::Center);
 }
 
 } // namespace fire

@@ -15,6 +15,7 @@ namespace farui {
 
 struct ViewModel {
     std::wstring             title;         // centered top border cutout
+    std::wstring             prompt = L">"; // left prompt in input bar (e.g. ">", "CMD>")
     std::wstring             query;         // input bar text
     std::wstring             counter;       // right of input bar (e.g. "12/180")
     std::wstring             breadcrumb;    // if non-empty, replaces tab strip
@@ -64,6 +65,7 @@ public:
 
     bool create(HINSTANCE hinst, const wchar_t* class_name, const wchar_t* title, Callbacks cb);
     void configure(const Theme& theme, int width, int max_visible);
+    void set_topmost(bool topmost);
     void show_centered(const ViewModel& vm);
     void hide();
     void update_view(const ViewModel& vm);

@@ -226,4 +226,69 @@ void save_clipboard_history(const std::wstring& path, const std::vector<Item>& c
     write_file_async(path, std::move(buf));
 }
 
+std::wstring get_modes_history_path() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring path(buf);
+    size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path = path.substr(0, slash + 1);
+    return path + L"fire_modes.tsv";
+}
+
+ModeHistory load_mode_history(const std::wstring& path) {
+    ModeHistory mh;
+    std::ifstream f(path, std::ios::binary);
+    if (!f.is_open()) return mh;
+
+    std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::wstring content = utf8_to_wide(raw);
+    std::wstringstream ss(content);
+    std::wstring line;
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        size_t t1 = line.find(L'\t');
+        if (t1 == std::wstring::npos) continue;
+        std::wstring mode = line.substr(0, t1);
+        std::wstring rest = line.substr(t1 + 1);
+        if (mode == L"shell" && mh.shell_items.size() < 25) {
+            std::wstring cmd = unescape_clip(rest);
+            if (cmd.empty()) continue;
+            Item it;
+            it.title = cmd;
+            it.subtitle = L"cmd.exe /k " + cmd;
+            it.target = cmd;
+            it.kind = SourceKind::Shell;
+            mh.shell_items.push_back(std::move(it));
+        } else if (mode == L"calc" && mh.calc_items.size() < 25) {
+            size_t t2 = rest.find(L'\t');
+            if (t2 == std::wstring::npos) continue;
+            std::wstring expr = unescape_clip(rest.substr(0, t2));
+            std::wstring val  = unescape_clip(rest.substr(t2 + 1));
+            if (expr.empty() || val.empty()) continue;
+            Item it;
+            it.title = L"= " + val + L"   (" + expr + L")";
+            it.subtitle = expr;
+            it.target = val;
+            it.kind = SourceKind::Calc;
+            mh.calc_items.push_back(std::move(it));
+        }
+    }
+    return mh;
+}
+
+void save_mode_history(const std::wstring& path, const ModeHistory& mh) {
+    if (path.empty()) return;
+    std::string buf;
+    buf.reserve((mh.shell_items.size() + mh.calc_items.size()) * 96);
+    for (const auto& s : mh.shell_items) {
+        if (s.target.empty()) continue;
+        buf += wide_to_utf8(L"shell\t" + escape_clip(s.target) + L"\n");
+    }
+    for (const auto& c : mh.calc_items) {
+        if (c.subtitle.empty() || c.target.empty()) continue;
+        buf += wide_to_utf8(L"calc\t" + escape_clip(c.subtitle) + L"\t" + escape_clip(c.target) + L"\n");
+    }
+    write_file_async(path, std::move(buf));
+}
+
 } // namespace fire

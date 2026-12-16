@@ -68,6 +68,30 @@ struct Theme {
         return t;
     }
 
+    // Returns a muted gray variant for unfocused WindowMode::App windows.
+    Theme dimmed() const {
+        auto to_gray = [](uint32_t c, float scale) -> uint32_t {
+            uint32_t r = (c >> 16) & 0xFF;
+            uint32_t g = (c >> 8) & 0xFF;
+            uint32_t b = c & 0xFF;
+            uint32_t lum = static_cast<uint32_t>((r * 30 + g * 59 + b * 11) / 100 * scale);
+            if (lum > 255) lum = 255;
+            return (lum << 16) | (lum << 8) | lum;
+        };
+        Theme d = *this;
+        d.border      = to_gray(border,      0.48f);
+        d.title_fg    = to_gray(title_fg,    0.58f);
+        d.input_fg    = to_gray(input_fg,    0.55f);
+        d.prompt_fg   = to_gray(prompt_fg,   0.52f);
+        d.item_fg     = to_gray(item_fg,     0.55f);
+        d.item_dim_fg = to_gray(item_dim_fg, 0.55f);
+        d.sel_bg      = to_gray(sel_bg,      0.42f);
+        d.sel_fg      = to_gray(sel_fg,      0.68f);
+        d.match_fg    = to_gray(match_fg,    0.58f);
+        d.hint_fg     = to_gray(hint_fg,     0.50f);
+        return d;
+    }
+
     static Theme from_preset(const std::wstring& name) {
         std::wstring lo = name;
         for (auto& c : lo) c = static_cast<wchar_t>(towlower(c));

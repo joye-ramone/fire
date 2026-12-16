@@ -25,6 +25,7 @@ bool Window::create(HINSTANCE hinst,
                     HWND owner,
                     int icon_resource_id) {
     mode_ = mode;
+    topmost_ = (mode != WindowMode::App);
     events_ = std::move(events);
     if (!canvas_.init_factories()) return false;
 
@@ -77,6 +78,14 @@ void Window::set_theme(const Theme& theme) {
     if (visible_) invalidate();
 }
 
+void Window::set_topmost(bool topmost) {
+    topmost_ = topmost;
+    if (hwnd_) {
+        SetWindowPos(hwnd_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST,
+                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 void Window::set_bounds(int x, int y, int w, int h, bool show, bool activate) {
     if (!hwnd_) return;
     bool geom_changed = (!visible_ && show) || x != win_x_ || y != win_y_ || w != win_w_ || h != win_h_;
@@ -90,7 +99,7 @@ void Window::set_bounds(int x, int y, int w, int h, bool show, bool activate) {
         UINT flags = 0;
         if (show) flags |= SWP_SHOWWINDOW;
         if (!activate) flags |= SWP_NOACTIVATE;
-        HWND z = (mode_ == WindowMode::App) ? HWND_TOP : HWND_TOPMOST;
+        HWND z = topmost_ ? HWND_TOPMOST : HWND_TOP;
         SetWindowPos(hwnd_, z, x, y, w, h, flags);
         if (show) visible_ = true;
     }
@@ -178,6 +187,19 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             if (mode_ == WindowMode::App && wp == TRUE) return 0;
             break;
 
+        case WM_NCACTIVATE:
+            // Prevent DefWindowProcW from painting a classic Win32 frame when App windows focus/unfocus
+            if (mode_ == WindowMode::App) {
+                focused_ = (wp != FALSE);
+                invalidate();
+                return TRUE;
+            }
+            break;
+
+        case WM_NCPAINT:
+            if (mode_ == WindowMode::App) return 0;
+            break;
+
         case WM_NCHITTEST:
             if (mode_ == WindowMode::App) {
                 POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
@@ -219,8 +241,11 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_ACTIVATE:
+            focused_ = (LOWORD(wp) != WA_INACTIVE);
             if (LOWORD(wp) == WA_INACTIVE && visible_ && mode_ == WindowMode::Popup) {
                 if (events_.on_focus_lost) events_.on_focus_lost();
+            } else if (mode_ == WindowMode::App) {
+                invalidate();
             }
             return 0;
 
@@ -280,8 +305,9 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
-            if (canvas_.ensure_target(hwnd_, theme_, dpi_scale_) &&
-                canvas_.begin_draw(theme_.bg)) {
+            const Theme draw_theme = (mode_ == WindowMode::App && !focused_) ? theme_.dimmed() : theme_;
+            if (canvas_.ensure_target(hwnd_, draw_theme, dpi_scale_) &&
+                canvas_.begin_draw(draw_theme.bg)) {
                 if (events_.on_paint) {
                     events_.on_paint(canvas_, Rect{0.0f, 0.0f, static_cast<float>(win_w_), static_cast<float>(win_h_)});
                 }

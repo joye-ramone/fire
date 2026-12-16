@@ -172,29 +172,33 @@ void add_system_actions(std::vector<Item>& out, const AppConfig& config) {
         const wchar_t* title;
         const wchar_t* target;
         const wchar_t* keywords;
+        const wchar_t* subtitle; // optional; defaults to target
     };
 
     static constexpr SysDef kSys[] = {
-        { L"System: Volume Up",          L"sys:volup",    L"audio sound louder increase raise vol speaker" },
-        { L"System: Volume Down",        L"sys:voldown",  L"audio sound quieter decrease lower vol speaker" },
-        { L"System: Volume Mute/Unmute", L"sys:volmute",  L"audio sound silence quiet toggle vol speaker" },
-        { L"System: Mic Mute/Unmute",    L"sys:micmute",  L"microphone mic audio voice talk silence toggle" },
-        { L"System: Lock PC",            L"sys:lock",     L"lock screen workstation away afk" },
-        { L"System: Sleep PC",           L"sys:sleep",    L"suspend standby hibernate sleep" },
-        { L"System: Sign Out",           L"sys:signout",  L"logoff logout signout switch user" },
-        { L"System: Restart PC",         L"sys:restart",  L"reboot restart reset pc computer" },
-        { L"System: Shut Down PC",       L"sys:shutdown", L"shutdown shut down power off turn off halt" },
-        { L"System: Empty Recycle Bin",   L"sys:emptybin",  L"trash garbage bin clean delete empty clear" },
-        { L"System: Start Fire on Login", L"sys:autostart",    L"autostart boot startup login autorun" },
-        { L"Fire Settings",               L"fire:settings_ui", L"fire config options theme hotkey dialog preferences settings" },
-        { L"Tile: Left Half",             L"tile:left",     L"window snap align split move half left" },
-        { L"Tile: Right Half",            L"tile:right",    L"window snap align split move half right" },
-        { L"Tile: Top Half",              L"tile:top",      L"window snap align split move half top" },
-        { L"Tile: Bottom Half",           L"tile:bottom",   L"window snap align split move half bottom" },
-        { L"Tile: Center 75%",            L"tile:center",   L"window snap align center resize middle" },
-        { L"Tile: Maximize / Restore",    L"tile:max",      L"window snap fullscreen zoom maximize restore" },
-        { L"Tile: Next Monitor",          L"tile:nextmon",  L"window move screen display monitor swap" },
-        { L"Tile: Toggle Always On Top",  L"tile:topmost",  L"window pin float stay on top topmost" },
+        { L"System: Volume Up",          L"sys:volup",    L"audio sound louder increase raise vol speaker", nullptr },
+        { L"System: Volume Down",        L"sys:voldown",  L"audio sound quieter decrease lower vol speaker", nullptr },
+        { L"System: Volume Mute/Unmute", L"sys:volmute",  L"audio sound silence quiet toggle vol speaker", nullptr },
+        { L"System: Mic Mute/Unmute",    L"sys:micmute",  L"microphone mic audio voice talk silence toggle", nullptr },
+        { L"System: Lock PC",            L"sys:lock",     L"lock screen workstation away afk", nullptr },
+        { L"System: Sleep PC",           L"sys:sleep",    L"suspend standby hibernate sleep", nullptr },
+        { L"System: Sign Out",           L"sys:signout",  L"logoff logout signout switch user", nullptr },
+        { L"System: Restart PC",         L"sys:restart",  L"reboot restart reset pc computer", nullptr },
+        { L"System: Shut Down PC",       L"sys:shutdown", L"shutdown shut down power off turn off halt", nullptr },
+        { L"System: Empty Recycle Bin",   L"sys:emptybin",  L"trash garbage bin clean delete empty clear", nullptr },
+        { L"Fire: Start on Login",        L"fire:autostart",    L"autostart boot startup login autorun", nullptr },
+        { L"Fire: Settings",              L"fire:settings_ui",  L"fire config options theme hotkey dialog preferences settings", nullptr },
+        { L"Fire: Open Quick Notes",      L"fire:open_notes",   L"fire notes markdown notepad journal", nullptr },
+        { L"Fire: Quick Note",            L"fire:prompt_note",  L"fire note append markdown journal", L"fire:note <note>   (append timestamped line to fire_notes.md)" },
+        { L"Fire: Countdown Timer",       L"fire:prompt_timer", L"fire timer countdown alarm minutes seconds", L"fire:timer <sec|min|hr> [label]   (e.g. 30s, 5m, 1h tea)" },
+        { L"Tile: Left Half",             L"tile:left",     L"window snap align split move half left", nullptr },
+        { L"Tile: Right Half",            L"tile:right",    L"window snap align split move half right", nullptr },
+        { L"Tile: Top Half",              L"tile:top",      L"window snap align split move half top", nullptr },
+        { L"Tile: Bottom Half",           L"tile:bottom",   L"window snap align split move half bottom", nullptr },
+        { L"Tile: Center 75%",            L"tile:center",   L"window snap align center resize middle", nullptr },
+        { L"Tile: Maximize / Restore",    L"tile:max",      L"window snap fullscreen zoom maximize restore", nullptr },
+        { L"Tile: Next Monitor",          L"tile:nextmon",  L"window move screen display monitor swap", nullptr },
+        { L"Tile: Toggle Always On Top",  L"tile:topmost",  L"window pin float stay on top topmost", nullptr },
     };
 
     for (const auto& s : kSys) {
@@ -205,10 +209,10 @@ void add_system_actions(std::vector<Item>& out, const AppConfig& config) {
         } else if (wcscmp(s.target, L"sys:voldown") == 0) {
             item.title += L" (-" + std::to_wstring(config.volume_step) + L"%)";
         }
-        item.subtitle = s.target;
+        item.subtitle = s.subtitle ? s.subtitle : s.target;
         item.target = s.target;
         item.keywords = s.keywords;
-        item.kind = SourceKind::System;
+        item.kind = (wcsncmp(s.target, L"fire:", 5) == 0) ? SourceKind::Fire : SourceKind::System;
         if (!is_excluded(config, item)) {
             out.push_back(std::move(item));
         }
@@ -547,9 +551,11 @@ void add_snippets_and_generators(std::vector<Item>& out, const AppConfig& config
         Item item;
         item.title = g.title;
         item.target = g.target;
-        item.subtitle = L"Copies to clipboard";
+        item.subtitle = (wcsncmp(g.target, L"tf:", 3) == 0)
+                            ? L"Transforms clipboard text (Enter: Copy  Ctrl+Enter: Paste)"
+                            : L"Copies to clipboard";
         item.keywords = g.kw;
-        item.kind = SourceKind::Snippet;
+        item.kind = (wcsncmp(g.target, L"tf:", 3) == 0) ? SourceKind::Transform : SourceKind::Snippet;
         if (!is_excluded(config, item)) out.push_back(std::move(item));
     }
 
@@ -837,6 +843,7 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     // 1. Custom commands & Snippets/Generators
     for (auto c : config.custom_items) {
         enrich_builtin_keywords(c);
+        if (c.target.rfind(L"fire:", 0) == 0) c.kind = SourceKind::Fire;
         if (!is_excluded(config, c)) {
             items.push_back(std::move(c));
         }

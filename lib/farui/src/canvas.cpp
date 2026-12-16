@@ -163,7 +163,7 @@ float Canvas::measure_text_width(std::wstring_view str, FontRole role) {
     if (!tl) return 0.0f;
     DWRITE_TEXT_METRICS tm{};
     tl->GetMetrics(&tm);
-    return std::ceil(tm.width);
+    return std::ceil(tm.widthIncludingTrailingWhitespace);
 }
 
 void Canvas::text(const Rect& r, std::wstring_view str, uint32_t rgb,
@@ -224,7 +224,8 @@ void Canvas::text_highlighted(const Rect& r, std::wstring_view str,
 }
 
 void Canvas::text_prefix_accent(const Rect& r, std::wstring_view prefix, std::wstring_view rest,
-                                uint32_t prefix_rgb, uint32_t rest_rgb, FontRole role) {
+                                uint32_t prefix_rgb, uint32_t rest_rgb, FontRole role,
+                                int accel_idx, uint32_t accel_rgb) {
     auto* fmt = font(role);
     if (!rt_ || !dwrite_factory_ || !fmt || r.empty()) return;
 
@@ -244,6 +245,12 @@ void Canvas::text_prefix_accent(const Rect& r, std::wstring_view prefix, std::ws
         rt_->CreateSolidColorBrush(color_from_rgb(prefix_rgb), pfx_br.GetAddressOf());
         DWRITE_TEXT_RANGE range{ 0, static_cast<UINT32>(prefix.size()) };
         tl->SetDrawingEffect(pfx_br.Get(), range);
+    }
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> acc_br;
+    if (accel_idx >= 0 && accel_idx < static_cast<int>(rest.size())) {
+        rt_->CreateSolidColorBrush(color_from_rgb(accel_rgb), acc_br.GetAddressOf());
+        DWRITE_TEXT_RANGE ar{ static_cast<UINT32>(prefix.size() + accel_idx), 1 };
+        tl->SetDrawingEffect(acc_br.Get(), ar);
     }
     rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), tl.Get(), brush(rest_rgb));
 }

@@ -334,6 +334,10 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
     if (item.target == L"fire:config") return SpecialAction::OpenConfig;
     if (item.target == L"fire:reload") return SpecialAction::Reload;
     if (item.target == L"fire:exit")   return SpecialAction::Exit;
+    if (item.target == L"fire:autostart") {
+        toggle_autostart();
+        return SpecialAction::KeepOpen;
+    }
 
     // Calculator result or Clipboard history item -> copy to clipboard
     if (item.kind == SourceKind::Calc || item.kind == SourceKind::Clip) {
@@ -341,8 +345,8 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
         return SpecialAction::None;
     }
 
-    // Snippets & built-in generators -> copy to clipboard
-    if (item.kind == SourceKind::Snippet) {
+    // Snippets, built-in generators & clipboard transforms -> copy to clipboard
+    if (item.kind == SourceKind::Snippet || item.kind == SourceKind::Transform) {
         if (item.target == L"gen:uuid") {
             GUID g{};
             if (SUCCEEDED(CoCreateGuid(&g))) {

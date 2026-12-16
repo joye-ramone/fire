@@ -16,10 +16,12 @@ enum class SourceKind {
     Window,   // Open top-level window switcher
     Clip,     // Clipboard history
     Proc,     // Running process (Enter terminates)
-    Port,     // Listening TCP port (Enter terminates owning process)
-    Service,  // Windows service (Enter starts/stops)
-    Snippet,  // Text snippet / generator (Enter copies)
-    Repo,     // Git repo / project folder
+    Port,      // Listening TCP port (Enter terminates owning process)
+    Service,   // Windows service (Enter starts/stops)
+    Snippet,   // Text snippet / generator (Enter copies)
+    Transform, // Clipboard text/hash transform (tf:)
+    Fire,      // Fire built-in commands (Settings, Reload, Notes, Timer, Tetris)
+    Repo,      // Git repo / project folder
     Ssh,      // ~/.ssh/config host
     Audio,    // Audio output device switcher
     Bookmark, // Chrome / Edge / Brave bookmark
@@ -40,10 +42,12 @@ inline const wchar_t* source_tag(SourceKind kind) {
         case SourceKind::Window:   return L"<Window>";
         case SourceKind::Clip:     return L"<Clip>";
         case SourceKind::Proc:     return L"<Proc>";
-        case SourceKind::Port:     return L"<Port>";
-        case SourceKind::Service:  return L"<Svc>";
-        case SourceKind::Snippet:  return L"<Snip>";
-        case SourceKind::Repo:     return L"<Repo>";
+        case SourceKind::Port:      return L"<Port>";
+        case SourceKind::Service:   return L"<Svc>";
+        case SourceKind::Snippet:   return L"<Snip>";
+        case SourceKind::Transform: return L"<Tf>";
+        case SourceKind::Fire:      return L"<Fire>";
+        case SourceKind::Repo:      return L"<Repo>";
         case SourceKind::Ssh:      return L"<SSH>";
         case SourceKind::Audio:    return L"<Audio>";
         case SourceKind::Bookmark: return L"<Web>";
@@ -143,6 +147,8 @@ struct AppConfig {
     bool         show_hotkeys      = true;
     bool         show_sysinfo      = true;
     bool         show_selected_icon = true;
+    bool         always_on_top     = true;
+    bool         enable_tab_prefixes = true;
     int          everything_max    = 25;
     int          everything_min_len = 2;
     int          volume_step       = 5;
@@ -152,7 +158,8 @@ struct AppConfig {
     std::vector<RatingRule>   rating_rules; // [ratings] pattern = +/-score
     std::vector<std::wstring> tool_folders; // paths for FolderWatcher
     std::vector<FolderRule>   folder_rules; // parsed [folders] rules with optional ext/depth filters
-    std::vector<std::wstring> repo_folders; // e.g. C:\repos
+    std::vector<std::wstring> repo_folders;   // e.g. C:\repos
+    std::vector<Item>         favorite_paths; // [paths] favorite start folders for Alt+\ Path Mode
     std::vector<WebSearchDef> web_searches;
     std::vector<Item>         custom_items;
     std::vector<Item>         snippets;     // [snippets]

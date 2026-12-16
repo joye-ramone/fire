@@ -18,9 +18,6 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 ### Quick Actions (`Ctrl+K` or right-click)
 ![Fire Quick Actions](docs/fire-actions.png)
 
-### Hidden Easter Egg (`tetris`)
-![Fire Tetris](docs/fire-tetris.png)
-
 ## Architecture
 
 - **`lib/farui/`** — Standalone reusable Far Manager–style Win32 + Direct2D/DirectWrite UI component library (`Rect`, `Theme`, `Canvas`, `Window` [`Popup` / `SidePanel` / resizable `App`], `TextInput`, `TabBar`, `ListView`, `TableView`, `KeyValueList`, `StatusBar`, `ModalDialog`, `SplitPane`, `PopupWindow`). Zero external dependencies.
@@ -28,46 +25,58 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 ## Sources & Features
 
-| Tab | Key | What It Reaches |
+| Tab | Key / Prefix | What It Reaches |
 |---|---|---|
-| `0All` | `F10` | Multi-word + 1-typo fuzzy search across all sources; supports `<type>:` prefix filters (`web:`, `repo:`, `ssh:`, `snip:`, `tf:`, `port:`, `svc:`, `menu:`, `tool:`, `app:`, `cmd:`, `set:`, `sys:`) |
-| `1Recent` | `F1` | *(Default)* Launch history sorted newest-first with background icon pre-warming; auto-switches to `0All` when typing something new |
-| `2Commands` | `F2` | `[commands]` (supports `{1}` args & `;;` multi-launch), `[snippets]`, UUID/timestamp generators, clipboard transforms (`tf:`), `[menu:*]` submenus |
-| `3Tools` | `F3` | Watched `[folders]` (supports `path \| *.ext \| depth=N` filters, 0% idle CPU), `[repos]`, `~/.ssh/config`, Quick Folders & Drives (with inline `\...\` compact paths) |
-| `4Apps` | `F4` | Start Menu (`.lnk`/`.exe`), Windows `App Paths` registry, and UWP / Microsoft Store apps |
-| `5Win` | `F5` | Live open window switcher (`w <query>`) with async 32×32 window icons |
-| `6Settings` | `F6` | `ms-settings:*`, classic `.cpl`/`.msc` tools, Core Audio Volume/Mic/Output Switcher, Window Tiling, Power & Autostart (`$ <query>`, with natural-language synonym dictionary: `uninstall`, `remove app`, `dark mode`, `firewall`, `partitions`, `env`, etc.) |
-| `7Clip` | `F7` | Persistent clipboard history (`fire_clipboard.tsv`, last 50 clips; `cb <query>`) |
-| `8Procs` | `F8` | Async live process list sorted by RAM with full `.exe` paths & icons (`kill <name>`; `Enter` prompts confirmation & terminates) |
-| `9Everything` | `F9` | Voidtools Everything IPC search (`f <query>`, zero SDK DLLs, `<File>`/`<Folder>` tags, live `shown/total` count, `Ctrl+F` filter cycling across 9 groups, `Ctrl+O` to open Everything with current query; auto-hidden if Everything is not running) |
+| `0All` | `F10` · `l ` | Multi-word + 1-typo fuzzy search across all sources; supports `<type>:` prefix filters (`fire:`, `web:`, `repo:`, `ssh:`, `snip:`, `tf:`, `port:`, `svc:`, `menu:`, `tool:`, `app:`, `cmd:`, `set:`, `sys:`) |
+| `1Recent` | `F1` · `r ` | *(Default)* Launch history sorted newest-first with background icon pre-warming; auto-switches to `0All` when typing something new |
+| `2Commands` | `F2` · `m ` | `[commands]` (supports `{1}` args & `;;` multi-launch), `[snippets]`, UUID/timestamp generators, clipboard transforms (`tf:`), `[menu:*]` submenus |
+| `3Tools` | `F3` · `t ` | Watched `[folders]` (supports `path \| *.ext \| depth=N` filters, 0% idle CPU), `[repos]`, `~/.ssh/config`, Quick Folders & Drives (with inline `\...\` compact paths) |
+| `4Apps` | `F4` · `a ` | Start Menu (`.lnk`/`.exe`), Windows `App Paths` registry, and UWP / Microsoft Store apps |
+| `5Win` | `F5` · `w ` | Live open window switcher with async 32×32 window icons |
+| `6Settings` | `F6` · `s ` | `ms-settings:*`, classic `.cpl`/`.msc` tools, Core Audio Volume/Mic/Output Switcher, Window Tiling, Power & Autostart (with natural-language synonym dictionary: `uninstall`, `remove app`, `dark mode`, `firewall`, `partitions`, `env`, etc.) |
+| `7Clip` | `F7` · `c ` | Persistent clipboard history (`fire_clipboard.tsv`, last 50 clips) |
+| `8Procs` | `F8` · `p ` | Async live process list sorted by RAM with full `.exe` paths & icons (`Enter` prompts confirmation & terminates) |
+| `9Everything` | `F9` · `e ` | Voidtools Everything IPC search (zero SDK DLLs, `<File>`/`<Folder>` tags, live `shown/total` count, `Ctrl+F` filter cycling across 9 groups, `Ctrl+O` to open Everything with current query; auto-hidden if Everything is not running) |
 
 Plus:
 - **3-Panel Far Cockpit:** Left `HOTKEYS` cheat sheet (`Ctrl+H`) · Center `FIRE` with unified 2-line + 32×32 async icon status bar, context-aware bottom hints, and inline `\...\` compact paths · Right `SYSINFO` panel (`Ctrl+I` — `Host`, `User`, live `CPU`/`RAM`/`Commit` bars, `Procs`, `Disk` free, `Display`, `Uptime`, `Clock`, `Audio`/`Mic`, `Layout`, `Fire` RAM, `Battery`, `Timer`; 0% CPU when hidden).
-- **Interactive Settings Dialog (`F12` / `Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, live TrueType monospace **Main Font & Size** picker, and 2-column source/panel checkboxes saved in a single batch write to `fire.ini`.
+- **Interactive Settings Dialog (`F12` / `Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, live TrueType monospace **Main Font & Size** picker, and 2-column checkboxes (`Sources` on the left, `UI & Behavior` — `Left Hotkeys Panel`, `Right SysInfo Panel`, `Selected Item Icon`, `Always On Top`, `Quick Tab Prefixes` — on the right) saved in a single batch write to `fire.ini`.
 - **Navigation Stack:** Drilling into `<Menu>` submenus or `Ctrl+K` Quick Actions and pressing `Esc` / `Backspace` restores your exact previous tab, query, selected row, and scroll offset.
 - **Window Tiling (`Window Tiling »` / `tile ...`):** Acts on the previously active window — *Left/Right/Top/Bottom Half*, *Center 75%*, *Maximize/Restore*, *Next Monitor*, *Toggle Always On Top*.
 - **Confirmation Dialogs:** Far-style `Yes / No` modal before destructive actions (*Restart*, *Shut Down*, *Sign Out*, *Empty Recycle Bin*, *Kill Process*).
-- **Live Path Browser:** Type `C:\...` or `F:\...` to browse directories live (`Enter` drills into folders, `Ctrl+Enter` opens Windows Terminal there).
+- **Live Path Browser (`Alt+\`):** Starts at your `[paths]` favorite start folders (from `fire.ini`) above local drives, and browses directories live (`Enter` drills into folders, `Tab` completes, `Ctrl+Enter` opens Windows Terminal there).
 - **Listening Port Inspector (`port:` / `Listening Ports »`):** Async `GetExtendedTcpTable` (IPv4 + IPv6) showing `:port  exe  [PID]`, full `.exe` path, and icon — `Enter` confirms and kills the owning process.
 - **Windows Services Control (`svc:` / `Windows Services »`):** Async service list (`[Running]` / `[Stopped]`) with confirmation dialog to start/stop services via elevated `sc.exe`.
 - **Clipboard Transforms (`tf:`):** Instant transforms on current clipboard text — **JSON Pretty-Print / Minify**, **Base64 Encode / Decode**, **URL Encode / Decode**, **UPPER / lower**, **Strip Newlines**, and **SHA-256 Hash** (`Enter` copies, `Ctrl+Enter` pastes directly).
-- **Quick Calculator, Unit Converter, Notes & Timer:** `23*47`, `0xff + 0b10110`, `100 km to mi`, `4096 mb to gb`, `72 f to c`, 10-digit Unix timestamps · `note <text>` → `fire_notes.md` · `timer 5m coffee`.
+- **Quick Calculator, Unit Converter, Notes & Timer:** Inline math/unit conversions (`23*47`, `0xff + 0b10110`, `100 km to mi`, `4096 mb to gb`, `72 f to c`, 10-digit Unix timestamps) · `fire:note <note>` → `fire_notes.md` · `fire:timer <sec|min|hr> [label]`.
 - **Quick Actions (`Ctrl+K` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, open containing folder, plus **Open in Editor** / **Open in File Manager** (when `editor` / `file_manager` are set in `fire.ini`).
-- **Hidden Easter Egg:** Type `tetris` (or `play tetris`) for a built-in Far-style Tetris game (0% CPU when closed or paused).
+
+## Interaction Model (3 Layers)
+
+All features in Fire map cleanly to one of three orthogonal layers:
+
+1. **Tabs (`F1`–`F10` / `Left`–`Right` / `<red-char> <query>`)** — Curated views (`0All`, `1Recent`, `2Commands`, `3Tools`, `4Apps`, `5Win`, `6Settings`, `7Clip`, `8Procs`, `9Everything`). Each tab highlights its unique 1-char shortcut letter in red (`l/r/m/t/a/w/s/c/p/e <query>`, toggleable via `Quick Tab Prefixes` in `F12` Settings).
+2. **Type Filters (`<type>:<query>`)** — Unified filter matching any item `<Tag>` in Fire:
+   - **Pre-indexed types:** `fire:` (`<Fire>` — Settings, Start on Login, Reload, Edit Config, Quick Note `fire:note <note>`, Countdown Timer `fire:timer <sec|min|hr> [label]`), `web:` (`<Web>`), `repo:` (`<Repo>`), `ssh:` (`<SSH>`), `snip:` (`<Snip>`), `tf:` (`<Tf>` — Clipboard Transforms), `menu:` (`<Menu>`), `tool:` (`<Tool>`), `app:` (`<App>`), `cmd:` (`<Custom>`), `set:` (`<Setting>`), `sys:` (`<System>`).
+   - **Live on-demand types:** `port:` (`<Port>`), `svc:` (`<Svc>`), `proc:` (`<Proc>`), `win:` (`<Window>`), `clip:` (`<Clip>`), `audio:` (`<Audio>`).
+3. **Unique Modes** — Explicit `Alt` toggles that switch the prompt, hide/lock tabs, and keep their own persistent history (`fire_modes.tsv`):
+   - **`Alt + ?`** (prompt `?`) — Shell runner (`cmd.exe /k` + recent command history)
+   - **`Alt + =`** (prompt `=`) — Calculator & unit converter (`100 km to mi`, `4096 mb to gb`, `0xff + 0b10110` + recent calc history)
+   - **`Alt + \`** (prompt `\`) — Live filesystem path browser (`[paths]` favorites + local drives, `Enter` drills in, `Tab` completes, `Ctrl+Enter` opens Terminal)
 
 ## Keybinds
 
-- `Alt + Space` — Toggle Fire (configurable via `Ctrl+,` Settings Dialog or `fire.ini`)
-- `F1`–`F10` / `Tab` / `Shift+Tab` — Switch tabs (`F10` = `0All`, `F1` = `1Recent`)
+- `Alt + Space` — Toggle Fire (configurable via `F12` Settings Dialog or `fire.ini`)
+- `F1`–`F10` / `Left` / `Right` — Switch tabs (`F10` = `0All`, `F1` = `1Recent`)
+- `Tab` — Autocomplete selected item into search input (paths, `{1}` commands, titles)
 - `Alt + 1..9` — Instant launch of visible row 1–9
 - `Alt + <letter>` — Instant mnemonic launch for custom commands
-- `Enter` / `Ctrl + Enter` — Run / Run as Administrator (or Direct Paste on Clip/Snippet; Terminal on Repo/Path)
+- `Enter` / `Ctrl + Enter` — Run / Run as Administrator (or Direct Paste on Clip/Snippet/Transform; Terminal on Repo/Path)
 - `Ctrl + K` (or right-click) — Quick Actions on selected item
 - `F12` / `Ctrl + ,` — Open Fire Settings Dialog · `Shift + F12` — Edit `fire.ini`
 - `Ctrl + F` / `Ctrl + O` *(on `9Everything` tab)* — Cycle Everything filter / Open Everything window with current query
 - `Ctrl + H` / `Ctrl + I` — Toggle left `HOTKEYS` / right `SYSINFO` panels
 - `Ctrl + V` / `Shift + Insert` — Paste clipboard (replaces query; `Ctrl + Shift + V` appends)
-- `> <cmd>` — Run shell command · `g / gh / yt / cpp <query>` — Web search · `web: / ssh: / repo: / port: / svc: / tf:` — Type filters
 - `F11` — Reload config & index · `Esc` — Back / Clear / Hide
 
 ---
@@ -122,7 +131,8 @@ build\lib\farui\farui_demo.exe
 
 ### Runtime Files (in `out\`)
 - `fire.exe` — launcher executable
-- `fire.ini` — configuration, themes, `[folders]`, `[repos]`, `[commands]`, `[menu:*]`, `[exclude]`, `[ratings]`
+- `fire.ini` — configuration, themes, `[folders]`, `[repos]`, `[paths]`, `[commands]`, `[menu:*]`, `[exclude]`, `[ratings]`
 - `fire_history.tsv` — persistent launch frecency history (created automatically)
 - `fire_clipboard.tsv` — persistent clipboard history (created automatically)
-- `fire_notes.md` — quick capture notes from `note <text>` (created automatically)
+- `fire_modes.tsv` — persistent Shell (`Alt+?`) and Calculator (`Alt+=`) history (created automatically)
+- `fire_notes.md` — quick capture notes from `fire:note <note>` (created automatically)

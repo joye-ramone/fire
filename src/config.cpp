@@ -245,6 +245,29 @@ AppConfig load_config(const std::wstring& path) {
             continue;
         }
 
+        if (section == L"paths") {
+            // Format: C:\Projects   OR   Label = C:\Projects
+            Item it;
+            size_t eqp = t.find(L'=');
+            if (eqp != std::wstring::npos) {
+                it.title = trim(t.substr(0, eqp));
+                it.target = trim(t.substr(eqp + 1));
+            } else {
+                it.target = t;
+                size_t sl = t.find_last_of(L"\\/");
+                it.title = (sl != std::wstring::npos && sl + 1 < t.size()) ? t.substr(sl + 1) : t;
+            }
+            if (!it.target.empty()) {
+                it.workdir = it.target;
+                it.subtitle = it.target;
+                it.keywords = L"path fav folder " + it.target;
+                it.kind = SourceKind::File;
+                it.is_folder = true;
+                cfg.favorite_paths.push_back(std::move(it));
+            }
+            continue;
+        }
+
         size_t eq = t.find(L'=');
         if (eq == std::wstring::npos) continue;
         std::wstring key = trim(t.substr(0, eq));
@@ -293,6 +316,10 @@ AppConfig load_config(const std::wstring& path) {
                 cfg.show_sysinfo = parse_bool(val, cfg.show_sysinfo);
             } else if (lk == L"show_selected_icon") {
                 cfg.show_selected_icon = parse_bool(val, cfg.show_selected_icon);
+            } else if (lk == L"always_on_top") {
+                cfg.always_on_top = parse_bool(val, cfg.always_on_top);
+            } else if (lk == L"enable_tab_prefixes") {
+                cfg.enable_tab_prefixes = parse_bool(val, cfg.enable_tab_prefixes);
             } else if (lk == L"everything_max") {
                 try { cfg.everything_max = std::clamp(std::stoi(val), 5, 100); } catch (...) {}
             } else if (lk == L"everything_min_len") {

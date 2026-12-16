@@ -11,6 +11,7 @@ namespace farui {
 struct TabItem {
     std::wstring key_prefix; // e.g. "0", "1".."9"
     std::wstring label;      // e.g. "All", "Recent"
+    int          accel_idx = -1; // optional char index in label highlighted in red
 };
 
 struct ListRow {

@@ -35,10 +35,19 @@ inline std::wstring item_history_key(const Item& item) {
 
 std::wstring get_history_path();
 std::wstring get_clipboard_history_path();
+std::wstring get_modes_history_path();
 
 // Load/save clipboard history separately in fire_clipboard.tsv (newest first).
 std::vector<Item> load_clipboard_history(const std::wstring& path);
 void save_clipboard_history(const std::wstring& path, const std::vector<Item>& clips);
+
+// Persistent per-mode history for unique modes (`> cmd` and `= expr`) in fire_modes.tsv.
+struct ModeHistory {
+    std::vector<Item> shell_items; // recent `> cmd` commands
+    std::vector<Item> calc_items;  // recent `= expr` calculations/conversions
+};
+ModeHistory load_mode_history(const std::wstring& path);
+void save_mode_history(const std::wstring& path, const ModeHistory& mh);
 
 // Helper to build a single-line preview from clipboard text.
 std::wstring make_clip_preview(const std::wstring& text);

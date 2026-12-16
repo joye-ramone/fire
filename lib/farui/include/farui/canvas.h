@@ -61,7 +61,8 @@ public:
                            uint32_t base_rgb, uint32_t match_rgb,
                            FontRole role = FontRole::Main);
     void  text_prefix_accent(const Rect& r, std::wstring_view prefix, std::wstring_view rest,
-                             uint32_t prefix_rgb, uint32_t rest_rgb, FontRole role = FontRole::Small);
+                             uint32_t prefix_rgb, uint32_t rest_rgb, FontRole role = FontRole::Small,
+                             int accel_idx = -1, uint32_t accel_rgb = 0xFF5555);
 
     // Far Manager signature primitives
     struct BoxMetrics {
