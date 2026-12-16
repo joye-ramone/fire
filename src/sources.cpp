@@ -5,6 +5,7 @@
 #include <mmdeviceapi.h>
 #include <propsys.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <tlhelp32.h>
@@ -760,8 +761,8 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     if (config.enable_processes) {
         add_group(L"Process List", L"fire:scope:procs", L"kill task process pid ram");
     }
-    if (config.enable_everything) {
-        add_group(L"Files (Everything)", L"fire:scope:files", L"everything search disk files folders");
+    if (config.enable_everything && is_everything_available()) {
+        add_group(L"Everything Search", L"fire:scope:files", L"everything search disk files folders");
     }
 
     // 1. Custom commands & Snippets/Generators
@@ -968,6 +969,7 @@ std::vector<Item> browse_filesystem_path(const std::wstring& path_query, const A
         item.subtitle = p.wstring();
         item.keywords = is_dir ? L"folder dir" : L"file";
         item.kind = SourceKind::File;
+        item.is_folder = is_dir;
         if (is_excluded(config, item)) continue;
 
         if (is_dir) dirs.push_back(std::move(item));
@@ -983,6 +985,10 @@ std::vector<Item> browse_filesystem_path(const std::wstring& path_query, const A
     for (auto& d : dirs) out.push_back(std::move(d));
     for (auto& f : files) out.push_back(std::move(f));
     return out;
+}
+
+bool is_everything_available() {
+    return FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr) != nullptr;
 }
 
 bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results) {
@@ -1053,7 +1059,8 @@ std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppCon
         item.subtitle = path;
         item.target = full_path;
         item.kind = SourceKind::File;
-        if ((entry.flags & kEverythingIpcItemFolder) != 0) {
+        item.is_folder = (entry.flags & kEverythingIpcItemFolder) != 0;
+        if (item.is_folder) {
             item.keywords = L"folder dir directory";
         }
 
@@ -1063,6 +1070,56 @@ std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppCon
     }
 
     return results;
+}
+
+bool open_everything_window(const std::wstring& search_query) {
+    std::wstring exe_path;
+    HWND ev_hwnd = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
+    if (ev_hwnd) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(ev_hwnd, &pid);
+        if (pid) {
+            HANDLE hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hproc) {
+                wchar_t buf[MAX_PATH * 2]{};
+                DWORD len = static_cast<DWORD>(std::size(buf));
+                if (QueryFullProcessImageNameW(hproc, 0, buf, &len) && len > 0) {
+                    exe_path.assign(buf, len);
+                }
+                CloseHandle(hproc);
+            }
+        }
+    }
+
+    if (exe_path.empty()) {
+        static constexpr const wchar_t* kDefaults[] = {
+            L"C:\\Program Files\\Everything\\Everything.exe",
+            L"C:\\Program Files\\Everything 1.5a\\Everything64.exe",
+            L"C:\\Program Files (x86)\\Everything\\Everything.exe",
+        };
+        std::error_code ec;
+        for (const wchar_t* p : kDefaults) {
+            if (fs::exists(p, ec)) { exe_path = p; break; }
+        }
+    }
+    if (exe_path.empty()) exe_path = L"Everything.exe";
+
+    std::wstring args;
+    if (!search_query.empty()) {
+        // Escape embedded quotes for Everything -s "<query>"
+        std::wstring escaped;
+        escaped.reserve(search_query.size() + 8);
+        for (wchar_t c : search_query) {
+            if (c == L'"') escaped += L"\\\"";
+            else escaped.push_back(c);
+        }
+        args = L"-s \"" + escaped + L"\"";
+    }
+
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", exe_path.c_str(),
+                                  args.empty() ? nullptr : args.c_str(),
+                                  nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<uintptr_t>(res) > 32;
 }
 
 } // namespace fire

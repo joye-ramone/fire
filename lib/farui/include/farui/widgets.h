@@ -16,6 +16,7 @@ struct TabItem {
 struct ListRow {
     wchar_t          mnemonic = 0; // left yellow char (letter or '1'..'9')
     std::wstring     title;
+    std::wstring     detail;       // optional dim secondary text (e.g. compact path)
     std::wstring     tag;          // right-aligned tag (e.g. "<App>")
     std::vector<int> highlights;   // char indices in title highlighted in match_fg
 };

@@ -105,8 +105,25 @@ void draw_list_view(Canvas& cv, const Rect& area,
             cv.text(tag_rc, row.tag, is_sel ? t.sel_fg : t.item_dim_fg, FontRole::Small, Align::Right);
         }
 
-        cv.text_highlighted(inner, row.title, row.highlights,
-                            is_sel ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+        if (!row.detail.empty()) {
+            float title_w = cv.measure_text_width(row.title, FontRole::Main);
+            float gap = 12.0f * s;
+            float max_title_w = inner.w * 0.48f;
+            float used_title_w = std::min(title_w, max_title_w);
+            Rect title_rc{ inner.x, inner.y, used_title_w + 4.0f * s, inner.h };
+            cv.text_highlighted(title_rc, row.title, row.highlights,
+                                is_sel ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+            float detail_x = inner.x + used_title_w + gap;
+            float detail_w = inner.right() - detail_x;
+            if (detail_w >= 40.0f * s) {
+                Rect detail_rc{ detail_x, inner.y, detail_w, inner.h };
+                cv.text(detail_rc, row.detail, is_sel ? t.sel_fg : t.item_dim_fg,
+                        FontRole::Small, Align::Left, true);
+            }
+        } else {
+            cv.text_highlighted(inner, row.title, row.highlights,
+                                is_sel ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+        }
     }
 }
 

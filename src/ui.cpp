@@ -42,14 +42,14 @@ constexpr UINT kCmdTrayExit      = 2006;
 const wchar_t* tab_label(ScopeFilter scope) {
     switch (scope) {
         case ScopeFilter::Recent:   return L"Recent";
-        case ScopeFilter::Custom:   return L"Custom";
+        case ScopeFilter::Custom:   return L"Commands";
         case ScopeFilter::Tools:    return L"Tools";
         case ScopeFilter::Apps:     return L"Apps";
         case ScopeFilter::Windows:  return L"Win";
         case ScopeFilter::Settings: return L"Settings";
         case ScopeFilter::Clip:     return L"Clip";
         case ScopeFilter::Procs:    return L"Procs";
-        case ScopeFilter::Files:    return L"Files";
+        case ScopeFilter::Files:    return L"Everything";
         case ScopeFilter::All:      return L"All";
         case ScopeFilter::System:   return L"System";
         case ScopeFilter::Audio:    return L"Audio";
@@ -62,14 +62,14 @@ const wchar_t* scope_title(ScopeFilter scope, bool is_shell) {
     if (is_shell) return L" FIRE: SHELL ";
     switch (scope) {
         case ScopeFilter::Recent:   return L" FIRE: RECENT ";
-        case ScopeFilter::Custom:   return L" FIRE: CUSTOM ";
+        case ScopeFilter::Custom:   return L" FIRE: COMMANDS ";
         case ScopeFilter::Tools:    return L" FIRE: TOOLS ";
         case ScopeFilter::Apps:     return L" FIRE: APPS ";
         case ScopeFilter::Windows:  return L" FIRE: WINDOWS ";
         case ScopeFilter::Settings: return L" FIRE: SETTINGS ";
         case ScopeFilter::Clip:     return L" FIRE: CLIPBOARD ";
         case ScopeFilter::Procs:    return L" FIRE: PROCESSES ";
-        case ScopeFilter::Files:    return L" FIRE: FILES ";
+        case ScopeFilter::Files:    return L" FIRE: EVERYTHING ";
         case ScopeFilter::All:      return L" FIRE: ALL ";
         case ScopeFilter::System:   return L" FIRE: SYSTEM ";
         case ScopeFilter::Audio:    return L" FIRE: AUDIO OUTPUTS ";
@@ -80,6 +80,117 @@ const wchar_t* scope_title(ScopeFilter scope, bool is_shell) {
 
 bool is_live_path_query(const std::wstring& q) {
     return q.size() >= 3 && iswalpha(q[0]) && q[1] == L':' && (q[2] == L'\\' || q[2] == L'/');
+}
+
+struct EverythingFilterDef {
+    const wchar_t* label;
+    const wchar_t* prefix;
+};
+
+static constexpr EverythingFilterDef kEverythingFilters[] = {
+    { L"ALL",        L"" },
+    { L"FILES",      L"file: " },
+    { L"FOLDERS",    L"folder: " },
+    { L"AUDIO",      L"ext:aac;ac3;aif;aifc;aiff;au;cda;dts;fla;flac;it;m1a;m2a;m3u;m4a;mid;midi;mka;mod;mp2;mp3;mpa;ogg;opus;ra;rmi;snd;spc;umx;voc;wav;wma;xm " },
+    { L"COMPRESSED", L"ext:7z;ace;arj;bz2;cab;gz;gzip;jar;rar;tar;tgz;xz;z;zip;zst " },
+    { L"DOCUMENT",   L"ext:c;chm;cpp;csv;cxx;doc;docm;docx;dot;dotm;dotx;h;hpp;htm;html;hxx;ini;java;json;log;lua;md;mht;mhtml;odt;pdf;potx;potm;ppam;ppsm;ppsx;pps;ppt;pptm;pptx;py;rtf;sldm;sldx;thmx;txt;vsd;wpd;wps;wri;xlam;xls;xlsb;xlsm;xlsx;xltm;xltx;xml;yaml;yml " },
+    { L"EXECUTABLE", L"ext:bat;cmd;exe;msi;msp;ps1;scr " },
+    { L"PICTURE",    L"ext:ani;bmp;gif;ico;jpe;jpeg;jpg;pcx;png;psd;svg;tga;tif;tiff;webp;wmf " },
+    { L"VIDEO",      L"ext:3g2;3gp;3gp2;3gpp;amr;amv;asf;avi;bdmv;bik;d2v;divx;drc;dsa;dsm;dss;dsv;evo;f4v;flc;fli;flic;flv;hdmov;ifo;ivf;m1v;m2p;m2t;m2ts;m2v;m4b;m4p;m4v;mkv;mp2v;mp4;mp4v;mpe;mpeg;mpg;mpls;mpv2;mpv4;mov;mts;ogm;ogv;pss;pva;qt;ram;ratdvd;rm;rmm;rmvb;roq;rpm;smil;smk;swf;tp;tpr;ts;vob;vp6;webm;wm;wmp;wmv " },
+};
+static constexpr int kEverythingFilterCount = static_cast<int>(std::size(kEverythingFilters));
+
+std::wstring build_everything_query(const std::wstring& raw_q, int filter_idx) {
+    int idx = (filter_idx >= 0 && filter_idx < kEverythingFilterCount) ? filter_idx : 0;
+    const wchar_t* pfx = kEverythingFilters[idx].prefix;
+    if (!pfx[0]) return raw_q;
+    return std::wstring(pfx) + raw_q;
+}
+
+// Compacts a long Windows path in the middle using "\...\" while preserving
+// the drive/leading folder and trailing parent/filename segments.
+std::wstring compact_middle_path(const std::wstring& path, size_t max_chars) {
+    if (path.size() <= max_chars || max_chars < 12) return path;
+
+    std::vector<std::wstring_view> segs;
+    size_t pos = 0;
+    while (pos <= path.size()) {
+        size_t sep = path.find_first_of(L"\\/", pos);
+        if (sep == std::wstring::npos) {
+            if (pos < path.size()) segs.emplace_back(path.data() + pos, path.size() - pos);
+            break;
+        }
+        if (sep > pos) segs.emplace_back(path.data() + pos, sep - pos);
+        pos = sep + 1;
+    }
+
+    if (segs.size() <= 2) {
+        size_t keep_l = (max_chars - 3) / 2;
+        size_t keep_r = max_chars - 3 - keep_l;
+        return path.substr(0, keep_l) + L"..." + path.substr(path.size() - keep_r);
+    }
+
+    static constexpr std::wstring_view kMid = L"\\...\\";
+    std::wstring prefix(segs.front());
+    std::wstring suffix(segs.back());
+
+    if (prefix.size() + kMid.size() + suffix.size() >= max_chars) {
+        size_t avail = (max_chars > prefix.size() + kMid.size() + 4)
+            ? (max_chars - prefix.size() - kMid.size()) : 4;
+        if (suffix.size() > avail) {
+            suffix = suffix.substr(suffix.size() - avail);
+        }
+        return prefix + std::wstring(kMid) + suffix;
+    }
+
+    size_t l = 1;
+    size_t r = segs.size() - 2;
+    bool take_left = true;
+    while (l <= r) {
+        bool progressed = false;
+        if (take_left) {
+            size_t add = 1 + segs[l].size();
+            if (prefix.size() + add + kMid.size() + suffix.size() <= max_chars) {
+                prefix.push_back(L'\\');
+                prefix.append(segs[l]);
+                ++l;
+                progressed = true;
+            }
+        } else {
+            size_t add = segs[r].size() + 1;
+            if (prefix.size() + kMid.size() + add + suffix.size() <= max_chars) {
+                suffix.insert(0, 1, L'\\');
+                suffix.insert(0, segs[r]);
+                --r;
+                progressed = true;
+            }
+        }
+        take_left = !take_left;
+        if (!progressed) {
+            // Try the other side once before stopping
+            if (take_left && l <= r) {
+                size_t add = 1 + segs[l].size();
+                if (prefix.size() + add + kMid.size() + suffix.size() <= max_chars) {
+                    prefix.push_back(L'\\');
+                    prefix.append(segs[l]);
+                    ++l;
+                    continue;
+                }
+            } else if (!take_left && l <= r) {
+                size_t add = segs[r].size() + 1;
+                if (prefix.size() + kMid.size() + add + suffix.size() <= max_chars) {
+                    suffix.insert(0, 1, L'\\');
+                    suffix.insert(0, segs[r]);
+                    --r;
+                    continue;
+                }
+            }
+            break;
+        }
+    }
+
+    if (l > r) return path; // all segments fit
+    return prefix + std::wstring(kMid) + suffix;
 }
 
 int parse_duration_seconds(const std::wstring& tok) {
@@ -139,7 +250,10 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
     cb.on_char = [this](wchar_t ch) { on_char(ch); };
     cb.on_keydown = [this](WPARAM vk, bool is_sys, bool is_rep) { on_keydown(vk, is_sys, is_rep); };
     cb.on_tab_click = [this](int ti) {
+        if (ti < 0 || ti >= visible_tab_count()) return;
+        nav_stack_.clear();
         active_menu_idx_ = -1;
+        action_mode_ = false;
         scope_ = static_cast<ScopeFilter>(ti);
         if (scope_ == ScopeFilter::Procs) start_async_procs();
         selected_ = 0;
@@ -193,38 +307,49 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
     AddClipboardFormatListener(hwnd());
     add_tray_icon();
 
-    cached_tabs_.reserve(kScopeCount);
-    for (int ti = 0; ti < kScopeCount; ++ti) {
-        cached_tabs_.push_back(farui::TabItem{std::to_wstring(ti), tab_label(static_cast<ScopeFilter>(ti))});
-    }
-    cached_hotkeys_ = {
-        { L"Alt+Space",  L"Toggle Fire" },
-        { L"F1..F9",     L"Tabs 1..9" },
-        { L"F10",        L"0All tab" },
-        { L"Tab",        L"Next tab" },
-        { L"Alt+1..9",   L"Quick run" },
-        { L"Alt+A..Z",   L"Mnemonic" },
-        { L"Enter",      L"Run / Open" },
-        { L"Ctrl+Enter", L"Admin/Paste" },
-        { L"Ctrl+K",     L"Actions" },
-        { L"> cmd",      L"Shell run" },
-        { L"$ query",    L"Settings" },
-        { L"f query",    L"Everything" },
-        { L"w query",    L"Windows" },
-        { L"cb query",   L"Clipboard" },
-        { L"kill name",  L"Processes" },
-        { L"= expr",     L"Calculator" },
-        { L"C:\\...",    L"Path browse" },
-        { L"note txt",   L"Quick note" },
-        { L"timer 5m",   L"Countdown" },
-        { L"F11 / F12",  L"Reload / INI" },
-        { L"Ctrl+H / I", L"Help / Info" },
-        { L"Esc",        L"Back / Hide" },
-    };
-
     reload_all();
     capture_clipboard_text();
     return true;
+}
+
+int LauncherWindow::visible_tab_count() const {
+    return everything_active() ? kScopeCount : (kScopeCount - 1);
+}
+
+void LauncherWindow::rebuild_cached_tabs() {
+    int count = visible_tab_count();
+    cached_tabs_.clear();
+    cached_tabs_.reserve(static_cast<size_t>(count));
+    for (int ti = 0; ti < count; ++ti) {
+        cached_tabs_.push_back(farui::TabItem{std::to_wstring(ti), tab_label(static_cast<ScopeFilter>(ti))});
+    }
+    cached_hotkeys_.clear();
+    std::wstring hk_lbl = format_hotkey(config_.hotkey_mods, config_.hotkey_vk);
+    cached_hotkeys_.push_back({ hk_lbl.empty() ? L"Alt+Space" : hk_lbl, L"Toggle Fire" });
+    cached_hotkeys_.push_back({ everything_active() ? L"F1..F9" : L"F1..F8",
+                                everything_active() ? L"Tabs 1..9" : L"Tabs 1..8" });
+    cached_hotkeys_.push_back({ L"F10",        L"0All tab" });
+    cached_hotkeys_.push_back({ L"Tab",        L"Next tab" });
+    cached_hotkeys_.push_back({ L"Alt+1..9",   L"Quick run" });
+    cached_hotkeys_.push_back({ L"Alt+A..Z",   L"Mnemonic" });
+    cached_hotkeys_.push_back({ L"Enter",      L"Run / Open" });
+    cached_hotkeys_.push_back({ L"Ctrl+Enter", L"Admin/Paste" });
+    cached_hotkeys_.push_back({ L"Ctrl+K",     L"Actions" });
+    cached_hotkeys_.push_back({ L"> cmd",      L"Shell run" });
+    cached_hotkeys_.push_back({ L"$ query",    L"Settings" });
+    if (everything_active()) {
+        cached_hotkeys_.push_back({ L"f query",    L"Everything" });
+    }
+    cached_hotkeys_.push_back({ L"w query",    L"Windows" });
+    cached_hotkeys_.push_back({ L"cb query",   L"Clipboard" });
+    cached_hotkeys_.push_back({ L"kill name",  L"Processes" });
+    cached_hotkeys_.push_back({ L"= expr",     L"Calculator" });
+    cached_hotkeys_.push_back({ L"C:\\...",    L"Path browse" });
+    cached_hotkeys_.push_back({ L"note txt",   L"Quick note" });
+    cached_hotkeys_.push_back({ L"timer 5m",   L"Countdown" });
+    cached_hotkeys_.push_back({ L"F11 / F12",  L"Reload / INI" });
+    cached_hotkeys_.push_back({ L"Ctrl+H / I", L"Help / Info" });
+    cached_hotkeys_.push_back({ L"Esc",        L"Back / Hide" });
 }
 
 void LauncherWindow::reload_all() {
@@ -234,6 +359,13 @@ void LauncherWindow::reload_all() {
     clip_items_ = load_clipboard_history(get_clipboard_history_path());
     folder_watcher_.reset(config_.tool_folders);
     everything_items_.clear();
+    everything_query_.clear();
+    pending_everything_query_.clear();
+    everything_available_ = config_.enable_everything && is_everything_available();
+    if (!everything_active() && scope_ == ScopeFilter::Files) {
+        scope_ = ScopeFilter::Recent;
+    }
+    rebuild_cached_tabs();
     register_global_hotkey();
 
     win_.configure(to_farui_theme(config_), config_.width, config_.max_visible);
@@ -398,17 +530,25 @@ void LauncherWindow::show_popup() {
     if (folder_watcher_.poll_changed()) {
         start_async_index(); // non-blocking background refresh
     }
+    bool ev_now = config_.enable_everything && is_everything_available();
+    if (ev_now != everything_available_) {
+        everything_available_ = ev_now;
+        rebuild_cached_tabs();
+    }
     last_status_item_ = nullptr;
     current_icon_ptr_ = nullptr;
     current_icon_id_ = 0;
     confirm_dialog_.open = false;
 
+    nav_stack_.clear();
     query_.clear();
     scope_ = ScopeFilter::Recent;
     active_menu_idx_ = -1;
     action_mode_ = false;
     action_items_.clear();
     everything_items_.clear();
+    everything_query_.clear();
+    pending_everything_query_.clear();
     window_items_ = enumerate_open_windows(hwnd(), config_);
     proc_items_.clear();
     selected_ = 0;
@@ -521,6 +661,10 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         vm.title = L" FIRE: ACTIONS ";
     } else if (active_menu_idx_ >= 0 && active_menu_idx_ < static_cast<int>(config_.custom_menus.size())) {
         vm.title = L" FIRE: " + config_.custom_menus[active_menu_idx_].name + L" ";
+    } else if (scope_ == ScopeFilter::Files && !is_live_path_query(query_) && !is_shell) {
+        int fi = (everything_filter_idx_ >= 0 && everything_filter_idx_ < kEverythingFilterCount)
+                     ? everything_filter_idx_ : 0;
+        vm.title = L" FIRE: EVERYTHING [" + std::wstring(kEverythingFilters[fi].label) + L"] ";
     } else if (indexing_) {
         vm.title = vm.title.substr(0, vm.title.size() - 1) + L" [INDEXING...] ";
     } else if (timer_end_sec_ > 0) {
@@ -557,6 +701,8 @@ farui::ViewModel LauncherWindow::build_view_model() const {
 
     int vis = std::min(static_cast<int>(matches_.size()) - scroll_top_, config_.max_visible);
     if (vis > 0) {
+        bool live_path = is_live_path_query(query_);
+        size_t max_path_chars = static_cast<size_t>(std::max(28, (config_.width - 380) / 9));
         vm.visible_rows.reserve(static_cast<size_t>(vis));
         for (int i = 0; i < vis; ++i) {
             const auto& m = matches_[scroll_top_ + i];
@@ -564,7 +710,11 @@ farui::ViewModel LauncherWindow::build_view_model() const {
             farui::ListRow row;
             row.mnemonic = (it.hotkey != 0) ? it.hotkey : (i < 9 ? static_cast<wchar_t>(L'1' + i) : 0);
             row.title = it.title;
-            row.tag = source_tag(it.kind);
+            if ((it.kind == SourceKind::Tool || it.kind == SourceKind::Repo ||
+                 (it.kind == SourceKind::File && !live_path)) && !it.target.empty()) {
+                row.detail = compact_middle_path(it.target, max_path_chars);
+            }
+            row.tag = item_tag(it);
             row.highlights = m.matched_indices;
             vm.visible_rows.push_back(std::move(row));
         }
@@ -576,7 +726,10 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     vm.max_visible = config_.max_visible;
 
     if (scope_ == ScopeFilter::Files && query_.empty()) {
-        vm.empty_message = L"Type to search files via Everything...";
+        int fi = (everything_filter_idx_ >= 0 && everything_filter_idx_ < kEverythingFilterCount)
+                     ? everything_filter_idx_ : 0;
+        vm.empty_message = L"Type to search Everything [" + std::wstring(kEverythingFilters[fi].label) +
+                           L"]  (Ctrl+F: Filter   Ctrl+O: Open Everything)";
     } else if (scope_ == ScopeFilter::Recent && query_.empty()) {
         vm.empty_message = L"No recent items yet — type to search All, or press F2..F10";
     } else {
@@ -601,7 +754,11 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         }
     }
 
-    vm.hints_text = L" Enter:Run  Ctrl+K:Actions  Ctrl+H:Hotkeys  Alt+1..9:Quick  F1..F10:Tabs  F11:Reload  F12:Config  Esc:Close ";
+    if (scope_ == ScopeFilter::Files && !action_mode_ && active_menu_idx_ < 0) {
+        vm.hints_text = L" Enter:Open  Ctrl+F:Filter  Ctrl+O:Open Everything  Ctrl+K:Actions  F1..F10:Tabs  Esc:Close ";
+    } else {
+        vm.hints_text = L" Enter:Run  Ctrl+K:Actions  Ctrl+H:Hotkeys  Alt+1..9:Quick  F1..F10:Tabs  F11:Reload  F12:Config  Esc:Close ";
+    }
 
     vm.show_hotkeys = config_.show_hotkeys;
     vm.hotkeys_title = L" HOTKEYS ";
@@ -614,7 +771,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         const Item* sel = matches_[selected_].item;
         if (sel) {
             vm.preview_title = sel->title;
-            vm.preview_sub = source_tag(sel->kind);
+            vm.preview_sub = item_tag(*sel);
             if (config_.show_selected_icon && current_icon_ptr_) {
                 vm.preview_icon = current_icon_ptr_;
                 vm.preview_icon_id = current_icon_id_;
@@ -759,7 +916,7 @@ void LauncherWindow::rebuild_matches() {
     if (q.size() >= 2 && q[0] == L'$' && q[1] == L' ') {
         effective_scope = ScopeFilter::Settings;
         q = q.substr(2);
-    } else if (q.size() >= 2 && (q[0] == L'f' || q[0] == L'F') && q[1] == L' ') {
+    } else if (everything_active() && q.size() >= 2 && (q[0] == L'f' || q[0] == L'F') && q[1] == L' ') {
         effective_scope = ScopeFilter::Files;
         q = q.substr(2);
     } else if (q.size() >= 2 && (q[0] == L'w' || q[0] == L'W') && q[1] == L' ') {
@@ -895,13 +1052,18 @@ void LauncherWindow::rebuild_matches() {
     }
 
     if (kind_allowed(SourceKind::File)) {
-        for (const auto& item : everything_items_) {
+        std::wstring expected_ev = build_everything_query(q, scope_ == ScopeFilter::Files ? everything_filter_idx_ : 0);
+        bool fresh_reply = (!q.empty() && everything_query_ == expected_ev);
+        for (size_t ei = 0; ei < everything_items_.size(); ++ei) {
+            const auto& item = everything_items_[ei];
             int rbonus = compute_rating_bonus(config_, item);
+            int base_score = 1000 - static_cast<int>(ei) + rbonus;
             if (auto m = match_item_tokens(tokens, item)) {
-                m->score = m->score - 15 + rbonus;
+                m->score = fresh_reply ? base_score : (m->score - 15 + rbonus);
                 matches_.push_back(std::move(*m));
-            } else {
-                matches_.push_back(MatchResult{&item, 5 + rbonus, {}});
+            } else if (fresh_reply) {
+                // Trust Everything's own syntax matches (e.g. ext:pdf, folder:, path:)
+                matches_.push_back(MatchResult{&item, base_score, {}});
             }
         }
     }
@@ -918,7 +1080,12 @@ void LauncherWindow::rebuild_matches() {
 
 void LauncherWindow::trigger_everything_if_needed() {
     KillTimer(hwnd(), kTimerEverything);
-    if (!config_.enable_everything) return;
+    if (!everything_active()) {
+        everything_items_.clear();
+        everything_query_.clear();
+        pending_everything_query_.clear();
+        return;
+    }
 
     std::wstring q = query_;
     bool explicit_files = (scope_ == ScopeFilter::Files);
@@ -929,6 +1096,8 @@ void LauncherWindow::trigger_everything_if_needed() {
 
     if (!explicit_files || q.empty() || q[0] == L'>' || q[0] == L'$' || q[0] == L'=') {
         everything_items_.clear();
+        everything_query_.clear();
+        pending_everything_query_.clear();
         return;
     }
 
@@ -1013,6 +1182,8 @@ void LauncherWindow::open_quick_actions() {
     }
 
     saved_query_ = query_;
+    saved_selected_ = selected_;
+    saved_scroll_top_ = scroll_top_;
     query_.clear();
     action_mode_ = true;
     selected_ = 0;
@@ -1027,9 +1198,44 @@ void LauncherWindow::close_quick_actions() {
     action_items_.clear();
     query_ = saved_query_;
     saved_query_.clear();
-    selected_ = 0;
-    scroll_top_ = 0;
     rebuild_matches();
+    if (matches_.empty()) {
+        selected_ = 0;
+        scroll_top_ = 0;
+    } else {
+        selected_ = std::clamp(saved_selected_, 0, static_cast<int>(matches_.size()) - 1);
+        int max_scroll = std::max(0, static_cast<int>(matches_.size()) - config_.max_visible);
+        scroll_top_ = std::clamp(saved_scroll_top_, 0, max_scroll);
+        if (selected_ < scroll_top_) scroll_top_ = selected_;
+        if (selected_ >= scroll_top_ + config_.max_visible) {
+            scroll_top_ = selected_ - config_.max_visible + 1;
+        }
+    }
+    sync_view();
+}
+
+void LauncherWindow::pop_nav_state() {
+    if (nav_stack_.empty()) return;
+    NavState prev = std::move(nav_stack_.back());
+    nav_stack_.pop_back();
+    scope_ = prev.scope;
+    active_menu_idx_ = prev.active_menu_idx;
+    query_ = std::move(prev.query);
+    if (scope_ == ScopeFilter::Audio) audio_items_ = enumerate_audio_outputs();
+    rebuild_matches();
+    if (matches_.empty()) {
+        selected_ = 0;
+        scroll_top_ = 0;
+    } else {
+        selected_ = std::clamp(prev.selected, 0, static_cast<int>(matches_.size()) - 1);
+        int max_scroll = std::max(0, static_cast<int>(matches_.size()) - config_.max_visible);
+        scroll_top_ = std::clamp(prev.scroll_top, 0, max_scroll);
+        if (selected_ < scroll_top_) scroll_top_ = selected_;
+        if (selected_ >= scroll_top_ + config_.max_visible) {
+            scroll_top_ = selected_ - config_.max_visible + 1;
+        }
+    }
+    trigger_everything_if_needed();
     sync_view();
 }
 
@@ -1141,6 +1347,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
 
     if (item->kind == SourceKind::Group) {
         if (item->target.rfind(L"fire:scope:", 0) == 0) {
+            nav_stack_.push_back({ scope_, active_menu_idx_, query_, selected_, scroll_top_ });
             std::wstring sname = item->target.substr(11);
             active_menu_idx_ = -1;
             if (sname == L"custom")        scope_ = ScopeFilter::Custom;
@@ -1158,7 +1365,10 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
             else if (sname == L"procs") {
                 scope_ = ScopeFilter::Procs;
                 start_async_procs();
-            } else if (sname == L"files")  scope_ = ScopeFilter::Files;
+            } else if (sname == L"files") {
+                if (!everything_active()) { nav_stack_.pop_back(); return; }
+                scope_ = ScopeFilter::Files;
+            }
             query_.clear();
             selected_ = 0;
             scroll_top_ = 0;
@@ -1170,6 +1380,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
             try {
                 int idx = std::stoi(item->target.substr(10));
                 if (idx >= 0 && idx < static_cast<int>(config_.custom_menus.size())) {
+                    nav_stack_.push_back({ scope_, active_menu_idx_, query_, selected_, scroll_top_ });
                     active_menu_idx_ = idx;
                     query_.clear();
                     selected_ = 0;
@@ -1373,6 +1584,8 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 sync_view();
             } else if (action_mode_) {
                 close_quick_actions();
+            } else if (!nav_stack_.empty()) {
+                pop_nav_state();
             } else if (active_menu_idx_ >= 0 || scope_ != ScopeFilter::Recent) {
                 active_menu_idx_ = -1;
                 scope_ = ScopeFilter::Recent;
@@ -1435,10 +1648,12 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
 
         case VK_TAB: {
             bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            nav_stack_.clear();
             active_menu_idx_ = -1;
             action_mode_ = false;
+            int count = visible_tab_count();
             int cur = static_cast<int>(scope_);
-            int next = shift ? ((cur - 1 + kScopeCount) % kScopeCount) : ((cur + 1) % kScopeCount);
+            int next = shift ? ((cur - 1 + count) % count) : ((cur + 1) % count);
             scope_ = static_cast<ScopeFilter>(next);
             if (scope_ == ScopeFilter::Procs) start_async_procs();
             selected_ = 0;
@@ -1452,7 +1667,8 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
         case VK_F1: case VK_F2: case VK_F3: case VK_F4: case VK_F5:
         case VK_F6: case VK_F7: case VK_F8: case VK_F9: case VK_F10: {
             int idx = (vk == VK_F10) ? 0 : static_cast<int>(vk - VK_F1 + 1);
-            if (idx >= 0 && idx < kScopeCount) {
+            if (idx >= 0 && idx < visible_tab_count()) {
+                nav_stack_.clear();
                 active_menu_idx_ = -1;
                 action_mode_ = false;
                 scope_ = static_cast<ScopeFilter>(idx);
@@ -1482,6 +1698,8 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 sync_view();
             } else if (action_mode_) {
                 close_quick_actions();
+            } else if (!nav_stack_.empty()) {
+                pop_nav_state();
             } else if (active_menu_idx_ >= 0 || scope_ != ScopeFilter::Recent) {
                 active_menu_idx_ = -1;
                 scope_ = ScopeFilter::Recent;
@@ -1498,6 +1716,23 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 everything_items_.clear();
                 rebuild_matches();
                 sync_view();
+            } else if (ctrl && vk == 'F' && scope_ == ScopeFilter::Files && everything_active()) {
+                bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                everything_filter_idx_ = shift
+                    ? ((everything_filter_idx_ - 1 + kEverythingFilterCount) % kEverythingFilterCount)
+                    : ((everything_filter_idx_ + 1) % kEverythingFilterCount);
+                everything_items_.clear();
+                everything_query_.clear();
+                pending_everything_query_.clear();
+                rebuild_matches();
+                trigger_everything_if_needed();
+                sync_view();
+            } else if (ctrl && vk == 'O' && scope_ == ScopeFilter::Files && everything_active()) {
+                std::wstring ev_q = query_.empty()
+                    ? std::wstring(kEverythingFilters[everything_filter_idx_].prefix)
+                    : build_everything_query(query_, everything_filter_idx_);
+                hide_popup();
+                open_everything_window(ev_q);
             } else if (ctrl && vk == VK_OEM_COMMA) {
                 open_settings_dialog();
             } else if (ctrl && vk == 'H') {
@@ -1649,10 +1884,13 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             if (wp == kTimerEverything) {
                 KillTimer(hwnd(), kTimerEverything);
                 std::wstring q = query_;
-                if (q.size() >= 2 && (q[0] == L'f' || q[0] == L'F') && q[1] == L' ') {
-                    q = q.substr(2);
+                bool is_f_prefix = (q.size() >= 2 && (q[0] == L'f' || q[0] == L'F') && q[1] == L' ');
+                if (is_f_prefix) q = q.substr(2);
+                if (!q.empty()) {
+                    std::wstring full_q = build_everything_query(q, is_f_prefix ? 0 : everything_filter_idx_);
+                    pending_everything_query_ = full_q;
+                    query_everything_async(hwnd(), full_q, config_.everything_max);
                 }
-                if (!q.empty()) query_everything_async(hwnd(), q, config_.everything_max);
                 out = 0;
                 return true;
             }
@@ -1695,9 +1933,15 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
         case WM_COPYDATA: {
             const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lp);
             if (cds && cds->dwData == kEverythingReplyId) {
-                everything_items_ = parse_everything_reply(cds, config_);
-                rebuild_matches();
-                sync_view();
+                bool in_ev = everything_active() &&
+                             ((scope_ == ScopeFilter::Files) ||
+                              (query_.size() >= 2 && (query_[0] == L'f' || query_[0] == L'F') && query_[1] == L' '));
+                if (in_ev && !query_.empty() && !pending_everything_query_.empty()) {
+                    everything_items_ = parse_everything_reply(cds, config_);
+                    everything_query_ = pending_everything_query_;
+                    rebuild_matches();
+                    sync_view();
+                }
                 out = TRUE;
                 return true;
             }

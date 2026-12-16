@@ -42,10 +42,16 @@ std::vector<Item> enumerate_audio_outputs();
 // Lists entries in a filesystem directory matching `path_query` (e.g. "C:\Windows\sy").
 std::vector<Item> browse_filesystem_path(const std::wstring& path_query, const AppConfig& config);
 
+// Returns true if Voidtools Everything is currently running and accepting IPC queries.
+bool is_everything_available();
+
 // Sends a non-blocking IPC search query to Voidtools Everything (if running).
 bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results);
 
 // Parses a WM_COPYDATA reply from Everything into File Items (filtered by config.exclude_patterns).
 std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config);
+
+// Opens/activates the Voidtools Everything GUI window, optionally pre-filled with `search_query`.
+bool open_everything_window(const std::wstring& search_query);
 
 } // namespace fire

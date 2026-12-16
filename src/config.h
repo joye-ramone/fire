@@ -41,6 +41,9 @@ bool set_ini_key(const std::wstring& config_path,
                  const std::wstring& key,
                  const std::wstring& value);
 
+// Formats a Win32 hotkey (MOD_* + VK_*) back into fire.ini syntax (e.g. "Alt+Space").
+std::wstring format_hotkey(uint32_t mods, uint32_t vk);
+
 // Utility UTF-8 <-> UTF-16 conversions.
 std::wstring utf8_to_wide(const std::string& s);
 std::string  wide_to_utf8(const std::wstring& ws);

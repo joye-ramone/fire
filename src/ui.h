@@ -20,7 +20,7 @@ namespace fire {
 enum class ScopeFilter {
     All,      // Visual pos 0 ('0All', F10)
     Recent,   // Visual pos 1 ('1Recent', F1 — default on open)
-    Custom,   // Visual pos 2 ('2Custom', F2)
+    Custom,   // Visual pos 2 ('2Commands', F2)
     Tools,    // Visual pos 3 ('3Tools', F3)
     Apps,     // Visual pos 4 ('4Apps', F4)
     Windows,  // Visual pos 5 ('5Win', F5)
@@ -67,6 +67,10 @@ private:
     void open_quick_actions();
     void close_quick_actions();
     void execute_quick_action(const Item& act_item);
+    void pop_nav_state();
+    bool everything_active() const { return config_.enable_everything && everything_available_; }
+    int  visible_tab_count() const;
+    void rebuild_cached_tabs();
     void run_selected(bool ctrl_mod);
     void execute_confirmed_item(const Item& item, bool ctrl_mod);
     void on_char(wchar_t ch);
@@ -91,6 +95,10 @@ private:
     std::vector<Item>        audio_items_;
     std::vector<Item>        path_items_;
     std::vector<Item>        everything_items_;
+    std::wstring             everything_query_;
+    std::wstring             pending_everything_query_;
+    int                      everything_filter_idx_ = 0; // 0=All, 1=Files, 2=Folders, 3..8=Groups
+    bool                     everything_available_ = false;
     Item                     shell_item_;
     Item                     calc_item_;
     Item                     web_item_;
@@ -115,8 +123,18 @@ private:
     std::wstring pending_timer_label_;
 
     // Interaction state
+    struct NavState {
+        ScopeFilter  scope = ScopeFilter::Recent;
+        int          active_menu_idx = -1;
+        std::wstring query;
+        int          selected = 0;
+        int          scroll_top = 0;
+    };
+    std::vector<NavState> nav_stack_;
     std::wstring      query_;
     std::wstring      saved_query_;
+    int               saved_selected_ = 0;
+    int               saved_scroll_top_ = 0;
     ScopeFilter       scope_ = ScopeFilter::Recent;
     int               active_menu_idx_ = -1;
     bool              action_mode_ = false;

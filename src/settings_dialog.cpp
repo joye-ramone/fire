@@ -33,6 +33,11 @@ void SettingsDialog::open(HINSTANCE hinst,
 
     theme_preset_ = detect_preset(cfg.theme);
     initial_theme_preset_ = theme_preset_;
+    hotkey_mods_ = cfg.hotkey_mods;
+    hotkey_vk_ = cfg.hotkey_vk;
+    initial_hotkey_mods_ = cfg.hotkey_mods;
+    initial_hotkey_vk_ = cfg.hotkey_vk;
+    recording_hotkey_ = false;
     checks_ = {
         { L"Start Menu Apps",        L"enable_apps",        0, cfg.enable_apps,       {} },
         { L"UWP / Store Apps",       L"enable_uwp",         0, cfg.enable_uwp,        {} },
@@ -66,7 +71,8 @@ void SettingsDialog::open(HINSTANCE hinst,
             float fx = static_cast<float>(x), fy = static_cast<float>(y);
             bool ch = close_rc_.contains(fx, fy);
             if (ch != close_hovered_) { close_hovered_ = ch; win_.invalidate(); }
-            bool over = ch || btn_save_.contains(fx, fy) || btn_ini_.contains(fx, fy) || btn_cancel_.contains(fx, fy);
+            bool over = ch || hotkey_rect_.contains(fx, fy) || btn_save_.contains(fx, fy) ||
+                        btn_ini_.contains(fx, fy) || btn_cancel_.contains(fx, fy);
             for (int i = 0; i < 4; ++i) if (radio_rects_[i].contains(fx, fy)) over = true;
             for (const auto& c : checks_) if (c.hitbox.contains(fx, fy)) over = true;
             SetCursor(LoadCursorW(nullptr, over ? IDC_HAND : IDC_ARROW));
@@ -77,6 +83,13 @@ void SettingsDialog::open(HINSTANCE hinst,
             if (close_rc_.contains(fx, fy) || btn_cancel_.contains(fx, fy)) { close(); return; }
             if (btn_save_.contains(fx, fy)) { save_and_close(); return; }
             if (btn_ini_.contains(fx, fy)) { close(); if (on_edit_ini_) on_edit_ini_(); return; }
+            if (hotkey_rect_.contains(fx, fy)) {
+                focus_idx_ = 4;
+                recording_hotkey_ = !recording_hotkey_;
+                win_.invalidate();
+                return;
+            }
+            recording_hotkey_ = false;
             for (int i = 0; i < 4; ++i) {
                 if (radio_rects_[i].contains(fx, fy)) {
                     theme_preset_ = i;
@@ -92,7 +105,7 @@ void SettingsDialog::open(HINSTANCE hinst,
             for (size_t i = 0; i < checks_.size(); ++i) {
                 if (checks_[i].hitbox.contains(fx, fy)) {
                     checks_[i].value = !checks_[i].value;
-                    focus_idx_ = 4 + static_cast<int>(i);
+                    focus_idx_ = 5 + static_cast<int>(i);
                     win_.invalidate();
                     return;
                 }
@@ -100,7 +113,7 @@ void SettingsDialog::open(HINSTANCE hinst,
         };
 
         if (!win_.create(hinst, L"FireSettingsDialogClass", L"Fire Settings",
-                         farui::WindowMode::App, 720, 480, std::move(ev), nullptr, 101)) {
+                         farui::WindowMode::App, 720, 535, std::move(ev), nullptr, 101)) {
             return;
         }
         created_ = true;
@@ -109,7 +122,7 @@ void SettingsDialog::open(HINSTANCE hinst,
     win_.set_theme(theme_);
     float s = win_.dpi_scale();
     win_.show_centered(static_cast<int>(std::round(720.0f * s)),
-                       static_cast<int>(std::round(480.0f * s)), 0.16f);
+                       static_cast<int>(std::round(535.0f * s)), 0.14f);
 }
 
 void SettingsDialog::close() {
@@ -143,6 +156,13 @@ void SettingsDialog::save_and_close() {
         updates.push_back({ L"theme", L"hint_fg",     hex(pt.hint_fg) });
     }
 
+    if (hotkey_mods_ != initial_hotkey_mods_ || hotkey_vk_ != initial_hotkey_vk_) {
+        std::wstring hk = format_hotkey(hotkey_mods_, hotkey_vk_);
+        if (!hk.empty()) {
+            updates.push_back({ L"general", L"hotkey", hk });
+        }
+    }
+
     for (const auto& c : checks_) {
         updates.push_back({ L"general", c.ini_key, c.value ? L"true" : L"false" });
     }
@@ -162,12 +182,14 @@ void SettingsDialog::toggle_focused() {
         nt.font_size = theme_.font_size;
         theme_ = nt;
         win_.set_theme(theme_);
-    } else if (focus_idx_ < 4 + n_checks) {
-        checks_[focus_idx_ - 4].value = !checks_[focus_idx_ - 4].value;
-    } else if (focus_idx_ == 4 + n_checks) {
+    } else if (focus_idx_ == 4) {
+        recording_hotkey_ = !recording_hotkey_;
+    } else if (focus_idx_ < 5 + n_checks) {
+        checks_[focus_idx_ - 5].value = !checks_[focus_idx_ - 5].value;
+    } else if (focus_idx_ == 5 + n_checks) {
         save_and_close();
         return;
-    } else if (focus_idx_ == 5 + n_checks) {
+    } else if (focus_idx_ == 6 + n_checks) {
         close();
         if (on_edit_ini_) on_edit_ini_();
         return;
@@ -179,8 +201,35 @@ void SettingsDialog::toggle_focused() {
 }
 
 void SettingsDialog::on_keydown(WPARAM vk, bool is_syskey) {
+    if (recording_hotkey_) {
+        if (vk == VK_ESCAPE) {
+            recording_hotkey_ = false;
+            win_.invalidate();
+            return;
+        }
+        if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU ||
+            vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL ||
+            vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU ||
+            vk == VK_LWIN || vk == VK_RWIN) {
+            return;
+        }
+        uint32_t mods = 0;
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) mods |= MOD_CONTROL;
+        if (is_syskey || (GetKeyState(VK_MENU) & 0x8000) != 0) mods |= MOD_ALT;
+        if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) mods |= MOD_SHIFT;
+        if (((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0) mods |= MOD_WIN;
+        uint32_t key = static_cast<uint32_t>(vk);
+        if ((mods != 0 || (key >= VK_F1 && key <= VK_F24)) && !format_hotkey(mods, key).empty()) {
+            hotkey_mods_ = mods;
+            hotkey_vk_ = key;
+            recording_hotkey_ = false;
+            win_.invalidate();
+        }
+        return;
+    }
+
     int n_checks = static_cast<int>(checks_.size());
-    int total = 4 + n_checks + 3;
+    int total = 5 + n_checks + 3;
     if (vk == VK_ESCAPE || (is_syskey && vk == VK_F4)) { close(); return; }
     if (vk == VK_DOWN || vk == VK_TAB) {
         bool shift = (vk == VK_TAB) && ((GetKeyState(VK_SHIFT) & 0x8000) != 0);
@@ -191,12 +240,12 @@ void SettingsDialog::on_keydown(WPARAM vk, bool is_syskey) {
         win_.invalidate();
     } else if (vk == VK_LEFT || vk == VK_RIGHT) {
         int dir = (vk == VK_RIGHT) ? 1 : -1;
-        if (focus_idx_ >= 4 && focus_idx_ < 4 + n_checks) {
+        if (focus_idx_ >= 5 && focus_idx_ < 5 + n_checks) {
             int half = (n_checks + 1) / 2;
-            int idx = focus_idx_ - 4;
+            int idx = focus_idx_ - 5;
             int next_idx = idx + dir * half;
             if (next_idx >= 0 && next_idx < n_checks) {
-                focus_idx_ = 4 + next_idx;
+                focus_idx_ = 5 + next_idx;
             }
         } else {
             focus_idx_ = (focus_idx_ + dir + total) % total;
@@ -227,7 +276,24 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
         farui::draw_radio(cv, radio_rects_[i], theme_preset_ == i, kPresetLabels[i], 0, focus_idx_ == i);
     }
 
-    // 2. Sources & Panels Checkboxes (2-column Far layout)
+    // 2. Activation Hotkey section
+    cv.section_divider(inner.left(), inner.right(), inner.top() + 4.0f * s, L" Activation Hotkey ", L"[-]");
+    inner.split_top(16.0f * s);
+    farui::Rect hk_row = inner.split_top(row_h + 4.0f * s, 10.0f * s);
+    farui::Rect hk_lbl = hk_row.split_left(170.0f * s, 8.0f * s);
+    cv.text(hk_lbl, L"Toggle Fire hotkey:", theme_.item_fg, farui::FontRole::Main);
+    hotkey_rect_ = hk_row;
+    bool hk_foc = (focus_idx_ == 4);
+    cv.fill_rect(hotkey_rect_, hk_foc ? theme_.sel_bg : theme_.input_bg);
+    cv.stroke_rect(hotkey_rect_, recording_hotkey_ ? theme_.match_fg : (hk_foc ? theme_.prompt_fg : theme_.border), 1.0f);
+    std::wstring hk_text = recording_hotkey_
+        ? L"  Press new hotkey combo... (Esc to cancel)"
+        : (L"  " + format_hotkey(hotkey_mods_, hotkey_vk_) + L"   (Enter / Click to change)");
+    cv.text(hotkey_rect_, hk_text,
+            recording_hotkey_ ? theme_.match_fg : (hk_foc ? theme_.sel_fg : theme_.item_fg),
+            farui::FontRole::Main);
+
+    // 3. Sources & Panels Checkboxes (2-column Far layout)
     cv.section_divider(inner.left(), inner.right(), inner.top() + 4.0f * s, L" Sources & Panels ", L"[-]");
     inner.split_top(16.0f * s);
 
@@ -245,11 +311,11 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
         const farui::Rect& col = left_col ? cols.first : cols.second;
         checks_[i].hitbox = { col.x, col.y + r * row_h, col.w, row_h };
         farui::draw_checkbox(cv, checks_[i].hitbox, checks_[i].value, checks_[i].label,
-                             checks_[i].accel_idx, focus_idx_ == static_cast<int>(4 + i));
+                             checks_[i].accel_idx, focus_idx_ == static_cast<int>(5 + i));
     }
 
-    // 3. Far-style bracket buttons: { Save }  [ Edit INI ]  [ Cancel ]
-    int base_btn = 4 + static_cast<int>(checks_.size());
+    // 4. Far-style bracket buttons: { Save }  [ Edit INI ]  [ Cancel ]
+    int base_btn = 5 + static_cast<int>(checks_.size());
     auto fmt_btn = [&](int idx, std::wstring_view lbl) {
         bool foc = (focus_idx_ == idx);
         return (foc ? L"{ " : L"[ ") + std::wstring(lbl) + (foc ? L" }" : L" ]");

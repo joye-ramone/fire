@@ -6,14 +6,20 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 ## Screenshots
 
-### Main Window + Left Hotkeys Panel (`1Recent` default tab)
-![Fire Main and Hotkeys](docs/fire-main.png)
+### 3-Panel Far Cockpit (`HOTKEYS` · `FIRE` · `SYSINFO`)
+![Fire 3-Panel Cockpit](docs/fire-main.png)
 
-### Windows Settings & Embedded Far-Style Scrollbar (`F6`)
-![Fire Settings](docs/fire-settings.png)
+### Interactive Settings Dialog (`Ctrl+,` or tray menu)
+![Fire Settings Dialog](docs/fire-settings-dialog.png)
+
+### Everything File & Folder Search (`F9` · `Ctrl+F` Filters · `Ctrl+O` Open Everything)
+![Fire Everything Tab](docs/fire-everything.png)
 
 ### Quick Actions (`Ctrl+K` or right-click)
 ![Fire Quick Actions](docs/fire-actions.png)
+
+### Hidden Easter Egg (`tetris`)
+![Fire Tetris](docs/fire-tetris.png)
 
 ## Architecture
 
@@ -26,31 +32,36 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 |---|---|---|
 | `0All` | `F10` | Multi-word + 1-typo fuzzy search across Apps, Tools, Settings, Windows, Tiling, Repos, SSH, Bookmarks, Snippets |
 | `1Recent` | `F1` | *(Default)* Launch history sorted newest-first; auto-switches to `0All` when typing something new |
-| `2Custom` | `F2` | `[commands]` (supports `{1}` args & `;;` multi-launch), `[snippets]`, UUID/timestamp generators, `[menu:*]` submenus |
-| `3Tools` | `F3` | Watched `[folders]` (0% idle CPU change detection), `[repos]`, `~/.ssh/config`, Quick Folders & Drives |
+| `2Commands` | `F2` | `[commands]` (supports `{1}` args & `;;` multi-launch), `[snippets]`, UUID/timestamp generators, `[menu:*]` submenus |
+| `3Tools` | `F3` | Watched `[folders]` (0% idle CPU change detection), `[repos]`, `~/.ssh/config`, Quick Folders & Drives (with inline `\...\` compact paths) |
 | `4Apps` | `F4` | Start Menu (`.lnk`/`.exe`), Windows `App Paths` registry, and UWP / Microsoft Store apps |
 | `5Win` | `F5` | Live open window switcher (`w <query>`) |
 | `6Settings` | `F6` | `ms-settings:*`, classic `.cpl`/`.msc` tools, Core Audio Volume/Mic/Output Switcher, Window Tiling, Power & Autostart (`$ <query>`) |
 | `7Clip` | `F7` | Persistent clipboard history (`fire_clipboard.tsv`, last 50 clips; `cb <query>`) |
 | `8Procs` | `F8` | Async live process list sorted by RAM (`kill <name>`; `Enter` prompts confirmation & terminates) |
-| `9Files` | `F9` | Voidtools Everything IPC search (`f <query>`, zero SDK DLLs) |
+| `9Everything` | `F9` | Voidtools Everything IPC search (`f <query>`, zero SDK DLLs, `<File>`/`<Folder>` tags, `Ctrl+F` filter cycling across 9 groups, `Ctrl+O` to open Everything with current query; auto-hidden if Everything is not running) |
 
 Plus:
-- **3-Panel Far Cockpit:** Left `HOTKEYS` cheat sheet (`Ctrl+H`) · Center `FIRE` with unified 2-line + 32×32 async icon status bar · Right `SYSINFO` panel (`Ctrl+I` — live CPU/RAM bars, Disk free, Uptime, Clock, Audio/Mic, Keyboard Layout, Battery, Timer; 0% CPU when hidden).
+- **3-Panel Far Cockpit:** Left `HOTKEYS` cheat sheet (`Ctrl+H`) · Center `FIRE` with unified 2-line + 32×32 async icon status bar and inline `\...\` compact paths · Right `SYSINFO` panel (`Ctrl+I` — live CPU/RAM bars, Disk free, Uptime, Clock, Audio/Mic, Keyboard Layout, Battery, Timer; 0% CPU when hidden).
+- **Interactive Settings Dialog (`Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, and 2-column source/panel checkboxes saved in a single batch write to `fire.ini`.
+- **Navigation Stack:** Drilling into `<Menu>` submenus or `Ctrl+K` Quick Actions and pressing `Esc` / `Backspace` restores your exact previous tab, query, selected row, and scroll offset.
 - **Window Tiling (`Window Tiling »` / `tile ...`):** Acts on the previously active window — *Left/Right/Top/Bottom Half*, *Center 75%*, *Maximize/Restore*, *Next Monitor*, *Toggle Always On Top*.
 - **Confirmation Dialogs:** Far-style `Yes / No` modal before destructive actions (*Restart*, *Shut Down*, *Sign Out*, *Empty Recycle Bin*, *Kill Process*).
 - **Live Path Browser:** Type `C:\...` or `F:\...` to browse directories live (`Enter` drills into folders, `Ctrl+Enter` opens Windows Terminal there).
 - **Quick Calculator, Notes & Timer:** `23*47`, `0xff + 16`, 10-digit Unix timestamps · `note <text>` → `fire_notes.md` · `timer 5m coffee`.
 - **Quick Actions (`Ctrl+K` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, open containing folder.
+- **Hidden Easter Egg:** Type `tetris` (or `play tetris`) for a built-in Far-style Tetris game (0% CPU when closed or paused).
 
 ## Keybinds
 
-- `Alt + Space` — Toggle Fire (configurable in `fire.ini`)
+- `Alt + Space` — Toggle Fire (configurable via `Ctrl+,` Settings Dialog or `fire.ini`)
 - `F1`–`F10` / `Tab` / `Shift+Tab` — Switch tabs (`F10` = `0All`, `F1` = `1Recent`)
 - `Alt + 1..9` — Instant launch of visible row 1–9
 - `Alt + <letter>` — Instant mnemonic launch for custom commands
 - `Enter` / `Ctrl + Enter` — Run / Run as Administrator (or Direct Paste on Clip/Snippet; Terminal on Repo/Path)
 - `Ctrl + K` (or right-click) — Quick Actions on selected item
+- `Ctrl + ,` — Open Fire Settings Dialog
+- `Ctrl + F` / `Ctrl + O` *(on `9Everything` tab)* — Cycle Everything filter / Open Everything window with current query
 - `Ctrl + H` / `Ctrl + I` — Toggle left `HOTKEYS` / right `SYSINFO` panels
 - `> <cmd>` — Run shell command · `g / gh / yt / cpp <query>` — Web search
 - `F11` — Reload config & index · `F12` — Edit `fire.ini` · `Esc` — Back / Clear / Hide

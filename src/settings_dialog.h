@@ -49,9 +49,15 @@ private:
     int                    theme_preset_ = 0; // 0=far-black, 1=far-navy, 2=amber, 3=green
     int                    initial_theme_preset_ = 0;
     farui::Rect            radio_rects_[4]{};
+    uint32_t               hotkey_mods_ = MOD_ALT;
+    uint32_t               hotkey_vk_ = VK_SPACE;
+    uint32_t               initial_hotkey_mods_ = MOD_ALT;
+    uint32_t               initial_hotkey_vk_ = VK_SPACE;
+    bool                   recording_hotkey_ = false;
+    farui::Rect            hotkey_rect_{};
     std::vector<CheckItem> checks_;
 
-    // Focus index: 0..3 = theme radios, 4..4+N-1 = checkboxes, N+4..N+6 = Save/Edit/Cancel buttons
+    // Focus index: 0..3 = theme radios, 4 = activation hotkey, 5..5+N-1 = checkboxes, 5+N..7+N = Save/Edit/Cancel buttons
     int         focus_idx_ = 0;
     farui::Rect close_rc_{};
     bool        close_hovered_ = false;

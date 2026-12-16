@@ -65,6 +65,7 @@ struct Item {
     std::wstring workdir;    // optional working directory
     std::wstring keywords;   // extra searchable terms
     SourceKind   kind = SourceKind::App;
+    bool         is_folder = false; // for SourceKind::File (Everything / Path Browser)
     wchar_t      hotkey = 0; // optional Far-style single-key mnemonic
     int          frecency = 0;
     int          rating_bonus = 0; // precomputed from [ratings]
@@ -72,6 +73,11 @@ struct Item {
     uintptr_t    hwnd_val = 0; // for SourceKind::Window
     uint32_t     pid = 0;      // for SourceKind::Proc
 };
+
+inline const wchar_t* item_tag(const Item& it) {
+    if (it.kind == SourceKind::File && it.is_folder) return L"<Folder>";
+    return source_tag(it.kind);
+}
 
 struct MatchResult {
     const Item*      item = nullptr;
