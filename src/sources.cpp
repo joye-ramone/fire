@@ -2,6 +2,8 @@
 #include "config.h"
 
 #include <dwmapi.h>
+#include <mmdeviceapi.h>
+#include <propsys.h>
 #include <psapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -521,6 +523,118 @@ void add_snippets_and_generators(std::vector<Item>& out, const AppConfig& config
     }
 }
 
+// Lightweight JSON string extractor for Chromium Bookmarks files (Chrome, Edge, Brave).
+static std::string unescape_json_str(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && i + 1 < raw.size()) {
+            ++i;
+            switch (raw[i]) {
+                case '"':  out.push_back('"'); break;
+                case '\\': out.push_back('\\'); break;
+                case '/':  out.push_back('/'); break;
+                case 'n':  out.push_back(' '); break;
+                case 't':  out.push_back(' '); break;
+                default:   out.push_back(raw[i]); break;
+            }
+        } else {
+            out.push_back(raw[i]);
+        }
+    }
+    return out;
+}
+
+static bool extract_json_field(const std::string& s, size_t pos, std::string& val_out, size_t& end_out) {
+    size_t colon = s.find(':', pos);
+    if (colon == std::string::npos) return false;
+    size_t q1 = s.find('"', colon + 1);
+    if (q1 == std::string::npos) return false;
+    size_t i = q1 + 1;
+    while (i < s.size()) {
+        if (s[i] == '\\') { i += 2; continue; }
+        if (s[i] == '"') {
+            val_out = unescape_json_str(s.substr(q1 + 1, i - q1 - 1));
+            end_out = i + 1;
+            return true;
+        }
+        ++i;
+    }
+    return false;
+}
+
+void scan_chromium_bookmarks_file(const fs::path& file_path,
+                                  const std::wstring& browser_name,
+                                  std::vector<Item>& out,
+                                  std::unordered_set<std::wstring>& seen_urls,
+                                  const AppConfig& config) {
+    std::ifstream f(file_path, std::ios::binary);
+    if (!f.is_open()) return;
+    std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+
+    size_t pos = 0;
+    std::string last_name;
+    while (pos < raw.size()) {
+        size_t npos = raw.find("\"name\"", pos);
+        size_t upos = raw.find("\"url\"", pos);
+        if (npos == std::string::npos && upos == std::string::npos) break;
+
+        if (npos != std::string::npos && (upos == std::string::npos || npos < upos)) {
+            size_t next = npos + 6;
+            std::string val;
+            if (extract_json_field(raw, npos + 6, val, next)) {
+                last_name = std::move(val);
+            }
+            pos = next;
+        } else {
+            size_t next = upos + 5;
+            std::string url;
+            if (extract_json_field(raw, upos + 5, url, next) && !url.empty() && !last_name.empty()) {
+                std::wstring wurl = utf8_to_wide(url);
+                std::wstring wname = utf8_to_wide(last_name);
+                if (!seen_urls.contains(wurl) &&
+                    (wurl.rfind(L"http://", 0) == 0 || wurl.rfind(L"https://", 0) == 0)) {
+                    Item item;
+                    item.title = wname;
+                    item.target = wurl;
+                    item.subtitle = wurl;
+                    item.keywords = L"bookmark web " + browser_name;
+                    item.kind = SourceKind::Bookmark;
+                    if (!is_excluded(config, item)) {
+                        seen_urls.insert(wurl);
+                        out.push_back(std::move(item));
+                    }
+                }
+            }
+            pos = next;
+        }
+    }
+}
+
+void scan_browser_bookmarks(std::vector<Item>& out, const AppConfig& config) {
+    if (!config.enable_bookmarks) return;
+    PWSTR local_app = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app)) || !local_app) return;
+    fs::path root(local_app);
+    CoTaskMemFree(local_app);
+
+    struct BrowserDef { const wchar_t* name; const wchar_t* rel; };
+    static constexpr BrowserDef kBrowsers[] = {
+        { L"Chrome", L"Google\\Chrome\\User Data\\Default\\Bookmarks" },
+        { L"Edge",   L"Microsoft\\Edge\\User Data\\Default\\Bookmarks" },
+        { L"Brave",  L"BraveSoftware\\Brave-Browser\\User Data\\Default\\Bookmarks" },
+    };
+
+    std::unordered_set<std::wstring> seen_urls;
+    for (const auto& b : kBrowsers) {
+        std::error_code ec;
+        fs::path p = root / b.rel;
+        if (fs::exists(p, ec)) {
+            scan_chromium_bookmarks_file(p, b.name, out, seen_urls, config);
+        }
+    }
+}
+
 // Voidtools Everything IPC protocol structs (wire-compatible on x86 & x64).
 constexpr DWORD kEverythingCopyDataQueryW = 2;
 constexpr DWORD kEverythingIpcItemFolder  = 0x00000001;
@@ -619,6 +733,7 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     }
     if (config.enable_system) {
         add_group(L"System & Audio", L"fire:scope:system", L"volume mic power lock sleep restart shutdown");
+        add_group(L"Audio Output Devices", L"fire:scope:audio", L"sound speakers headphones output switch device");
     }
     if (!config.tool_folders.empty()) {
         add_group(L"Tools Folder", L"fire:scope:tools", L"tools scripts folder");
@@ -676,6 +791,9 @@ std::vector<Item> build_static_index(const AppConfig& config) {
     if (config.enable_system) {
         add_system_actions(items, config);
     }
+
+    // 6. Browser bookmarks (Chrome / Edge / Brave)
+    scan_browser_bookmarks(items, config);
 
     return items;
 }
@@ -740,6 +858,120 @@ std::vector<Item> enumerate_processes(const AppConfig& config) {
             out.push_back(std::move(item));
         }
     }
+    return out;
+}
+
+std::vector<Item> enumerate_audio_outputs() {
+    std::vector<Item> out;
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(
+            __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+            __uuidof(IMMDeviceEnumerator),
+            reinterpret_cast<void**>(enumerator.GetAddressOf())))) {
+        return out;
+    }
+
+    std::wstring default_id;
+    Microsoft::WRL::ComPtr<IMMDevice> def_dev;
+    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, def_dev.GetAddressOf()))) {
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(def_dev->GetId(&id)) && id) {
+            default_id = id;
+            CoTaskMemFree(id);
+        }
+    }
+
+    Microsoft::WRL::ComPtr<IMMDeviceCollection> col;
+    if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, col.GetAddressOf()))) {
+        return out;
+    }
+
+    UINT count = 0;
+    col->GetCount(&count);
+    for (UINT i = 0; i < count; ++i) {
+        Microsoft::WRL::ComPtr<IMMDevice> dev;
+        if (FAILED(col->Item(i, dev.GetAddressOf()))) continue;
+
+        LPWSTR raw_id = nullptr;
+        if (FAILED(dev->GetId(&raw_id)) || !raw_id) continue;
+        std::wstring dev_id(raw_id);
+        CoTaskMemFree(raw_id);
+
+        static constexpr PROPERTYKEY kPkeyFriendlyName = {
+            {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14
+        };
+        std::wstring friendly = dev_id;
+        Microsoft::WRL::ComPtr<IPropertyStore> props;
+        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, props.GetAddressOf()))) {
+            PROPVARIANT pv{};
+            PropVariantInit(&pv);
+            if (SUCCEEDED(props->GetValue(kPkeyFriendlyName, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal) {
+                friendly = pv.pwszVal;
+            }
+            PropVariantClear(&pv);
+        }
+
+        bool is_def = (dev_id == default_id);
+        Item item;
+        item.title = is_def ? (L"* " + friendly + L"  [Active]") : friendly;
+        item.target = dev_id;
+        item.subtitle = is_def ? L"Current default playback device" : L"Set as default playback device";
+        item.keywords = L"audio sound output speaker headphones " + friendly;
+        item.kind = SourceKind::Audio;
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+std::vector<Item> browse_filesystem_path(const std::wstring& path_query, const AppConfig& config) {
+    std::vector<Item> out;
+    if (path_query.size() < 2) return out;
+
+    // Normalize '/' to '\'
+    std::wstring norm = path_query;
+    for (auto& c : norm) if (c == L'/') c = L'\\';
+
+    fs::path dir;
+    std::wstring filter;
+    size_t last_sep = norm.find_last_of(L'\\');
+    if (last_sep == std::wstring::npos) return out;
+
+    dir = fs::path(norm.substr(0, last_sep + 1));
+    filter = to_lower_str(norm.substr(last_sep + 1));
+
+    std::error_code ec;
+    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return out;
+
+    std::vector<Item> dirs;
+    std::vector<Item> files;
+    for (const auto& entry : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+        fs::path p = entry.path();
+        std::wstring name = p.filename().wstring();
+        if (name.empty()) continue;
+        if (!filter.empty() && to_lower_str(name).find(filter) == std::wstring::npos) continue;
+
+        bool is_dir = entry.is_directory(ec);
+        Item item;
+        item.title = is_dir ? (name + L"\\") : name;
+        item.target = p.wstring();
+        item.workdir = is_dir ? p.wstring() : p.parent_path().wstring();
+        item.subtitle = p.wstring();
+        item.keywords = is_dir ? L"folder dir" : L"file";
+        item.kind = SourceKind::File;
+        if (is_excluded(config, item)) continue;
+
+        if (is_dir) dirs.push_back(std::move(item));
+        else files.push_back(std::move(item));
+        if (dirs.size() + files.size() >= 150) break;
+    }
+
+    auto by_name = [](const Item& a, const Item& b) { return to_lower_str(a.title) < to_lower_str(b.title); };
+    std::sort(dirs.begin(), dirs.end(), by_name);
+    std::sort(files.begin(), files.end(), by_name);
+
+    out.reserve(dirs.size() + files.size());
+    for (auto& d : dirs) out.push_back(std::move(d));
+    for (auto& f : files) out.push_back(std::move(f));
     return out;
 }
 

@@ -7,6 +7,7 @@
 
 #include <shellapi.h>
 #include <algorithm>
+#include <chrono>
 #include <cwctype>
 #include <filesystem>
 
@@ -19,6 +20,7 @@ constexpr int     kHotkeyId          = 1;
 constexpr UINT    kMsgTray           = WM_APP + 10;
 constexpr UINT    kMsgShowPopup      = WM_APP + 11;
 constexpr UINT    kTimerEverything   = 101;
+constexpr UINT    kTimerCountdown    = 102;
 constexpr int     kScopeCount        = 10;
 
 constexpr UINT kCmdTrayOpen      = 2001;
@@ -40,6 +42,7 @@ const wchar_t* tab_label(ScopeFilter scope) {
         case ScopeFilter::Files:    return L"Files";
         case ScopeFilter::All:      return L"All";
         case ScopeFilter::System:   return L"System";
+        case ScopeFilter::Audio:    return L"Audio";
     }
     return L"Recent";
 }
@@ -58,8 +61,34 @@ const wchar_t* scope_title(ScopeFilter scope, bool is_shell) {
         case ScopeFilter::Files:    return L" FIRE: FILES ";
         case ScopeFilter::All:      return L" FIRE: ALL ";
         case ScopeFilter::System:   return L" FIRE: SYSTEM ";
+        case ScopeFilter::Audio:    return L" FIRE: AUDIO OUTPUTS ";
     }
     return L" FIRE ";
+}
+
+bool is_live_path_query(const std::wstring& q) {
+    return q.size() >= 3 && iswalpha(q[0]) && q[1] == L':' && (q[2] == L'\\' || q[2] == L'/');
+}
+
+int parse_duration_seconds(const std::wstring& tok) {
+    if (tok.size() < 2) return 0;
+    wchar_t unit = static_cast<wchar_t>(towlower(tok.back()));
+    int mult = 0;
+    if (unit == L's') mult = 1;
+    else if (unit == L'm') mult = 60;
+    else if (unit == L'h') mult = 3600;
+    else return 0;
+    try {
+        int val = std::stoi(tok.substr(0, tok.size() - 1));
+        return (val > 0 && val <= 86400) ? val * mult : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+int64_t now_epoch_sec() {
+    using namespace std::chrono;
+    return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
 }
 
 farui::Theme to_farui_theme(const AppConfig& cfg) {
@@ -260,13 +289,18 @@ void LauncherWindow::sync_view() {
 farui::ViewModel LauncherWindow::build_view_model() const {
     farui::ViewModel vm;
 
-    // Header title (with live audio / autostart badges)
+    // Header title (with live audio / autostart / timer badges)
     bool is_shell = !query_.empty() && query_[0] == L'>';
-    vm.title = scope_title(scope_, is_shell);
+    vm.title = is_live_path_query(query_) ? L" FIRE: PATH BROWSER " : scope_title(scope_, is_shell);
     if (action_mode_) {
         vm.title = L" FIRE: ACTIONS ";
     } else if (active_menu_idx_ >= 0 && active_menu_idx_ < static_cast<int>(config_.custom_menus.size())) {
         vm.title = L" FIRE: " + config_.custom_menus[active_menu_idx_].name + L" ";
+    } else if (timer_end_sec_ > 0) {
+        int64_t rem = std::max<int64_t>(0, timer_end_sec_ - now_epoch_sec());
+        wchar_t tbuf[32]{};
+        swprintf_s(tbuf, L" [TIMER %02lld:%02lld]", rem / 60, rem % 60);
+        vm.title = vm.title.substr(0, vm.title.size() - 1) + tbuf + L" ";
     }
     if (!matches_.empty() && selected_ >= 0 && selected_ < static_cast<int>(matches_.size())) {
         const Item* sel = matches_[selected_].item;
@@ -368,6 +402,9 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         { L"cb query",   L"Clipboard" },
         { L"kill name",  L"Processes" },
         { L"= expr",     L"Calculator" },
+        { L"C:\\...",    L"Path browse" },
+        { L"note txt",   L"Quick note" },
+        { L"timer 5m",   L"Countdown" },
         { L"F11 / F12",  L"Reload / INI" },
         { L"Ctrl+H",     L"Toggle help" },
         { L"Esc",        L"Back / Hide" },
@@ -391,6 +428,49 @@ void LauncherWindow::rebuild_matches() {
 
     ScopeFilter effective_scope = scope_;
     std::wstring q = query_;
+
+    // Live filesystem path browser (e.g. "C:\Windows\sy")
+    if (is_live_path_query(q)) {
+        path_items_ = browse_filesystem_path(q, config_);
+        for (const auto& item : path_items_) {
+            matches_.push_back(MatchResult{&item, 500, {}});
+        }
+        if (selected_ >= static_cast<int>(matches_.size())) {
+            selected_ = std::max(0, static_cast<int>(matches_.size()) - 1);
+        }
+        scroll_top_ = 0;
+        return;
+    }
+
+    // Quick Capture Note ("note <text>" or "note")
+    if (q == L"note" || (q.size() >= 5 && towlower(q[0]) == L'n' && towlower(q[1]) == L'o' &&
+                         towlower(q[2]) == L't' && towlower(q[3]) == L'e' && q[4] == L' ')) {
+        std::wstring body = (q.size() > 5) ? q.substr(5) : L"";
+        note_item_.title = body.empty() ? L"Open fire_notes.md" : (L"Note: " + body);
+        note_item_.subtitle = get_notes_path();
+        note_item_.target = body.empty() ? L"fire:open_notes" : (L"fire:note:" + body);
+        note_item_.kind = SourceKind::Custom;
+        matches_.push_back(MatchResult{&note_item_, 9800, {}});
+    }
+
+    // Quick Countdown Timer ("timer 5m coffee" / "timer 30s")
+    if (q.size() >= 6 && towlower(q[0]) == L't' && towlower(q[1]) == L'i' &&
+        towlower(q[2]) == L'm' && towlower(q[3]) == L'e' && towlower(q[4]) == L'r' && q[5] == L' ') {
+        std::wstring rest = q.substr(6);
+        size_t sp2 = rest.find(L' ');
+        std::wstring dur_tok = (sp2 == std::wstring::npos) ? rest : rest.substr(0, sp2);
+        std::wstring lbl = (sp2 == std::wstring::npos) ? L"Timer" : rest.substr(sp2 + 1);
+        int secs = parse_duration_seconds(dur_tok);
+        if (secs > 0) {
+            pending_timer_sec_ = secs;
+            pending_timer_label_ = lbl.empty() ? L"Timer" : lbl;
+            timer_item_.title = L"Start Timer: " + dur_tok + L" (" + pending_timer_label_ + L")";
+            timer_item_.subtitle = L"Alerts when countdown finishes";
+            timer_item_.target = L"fire:start_timer";
+            timer_item_.kind = SourceKind::System;
+            matches_.push_back(MatchResult{&timer_item_, 9800, {}});
+        }
+    }
 
     if (!q.empty() && q[0] == L'>') {
         std::wstring cmd = q.size() > 1 ? q.substr(1) : L"";
@@ -521,6 +601,7 @@ void LauncherWindow::rebuild_matches() {
             case ScopeFilter::Windows:  return k == SourceKind::Window;
             case ScopeFilter::Settings: return k == SourceKind::Setting || k == SourceKind::System;
             case ScopeFilter::System:   return k == SourceKind::System;
+            case ScopeFilter::Audio:    return k == SourceKind::Audio;
             case ScopeFilter::Clip:     return k == SourceKind::Clip;
             case ScopeFilter::Procs:    return k == SourceKind::Proc;
             case ScopeFilter::Files:    return k == SourceKind::File;
@@ -530,9 +611,23 @@ void LauncherWindow::rebuild_matches() {
 
     for (const auto& item : static_items_) {
         if (!kind_allowed(item.kind)) continue;
-        if (auto m = match_item(q, item)) {
+        // Parameterized commands ({1} in args): match first word of query against title!
+        std::wstring match_q = q;
+        if (item.args.find(L"{1}") != std::wstring::npos) {
+            size_t sp_arg = q.find(L' ');
+            if (sp_arg != std::wstring::npos && sp_arg > 0) {
+                match_q = q.substr(0, sp_arg);
+            }
+        }
+        if (auto m = match_item(match_q, item)) {
             m->score += compute_rating_bonus(config_, item);
             matches_.push_back(std::move(*m));
+        }
+    }
+
+    if (kind_allowed(SourceKind::Audio)) {
+        for (const auto& item : audio_items_) {
+            if (auto m = match_item(q, item)) matches_.push_back(std::move(*m));
         }
     }
 
@@ -752,6 +847,47 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         return;
     }
 
+    // Live path browser: Enter on a folder drills into it; Ctrl+Enter opens Terminal there
+    if (is_live_path_query(query_) && item->kind == SourceKind::File) {
+        if (ctrl_mod) {
+            std::wstring dir = item->workdir.empty() ? item->target : item->workdir;
+            std::wstring wt_args = L"-d \"" + dir + L"\"";
+            ShellExecuteW(nullptr, L"open", L"wt.exe", wt_args.c_str(), dir.c_str(), SW_SHOWNORMAL);
+            hide_popup();
+            return;
+        }
+        if (!item->title.empty() && item->title.back() == L'\\') {
+            query_ = item->target;
+            if (query_.back() != L'\\') query_.push_back(L'\\');
+            selected_ = 0;
+            scroll_top_ = 0;
+            rebuild_matches();
+            sync_view();
+            return;
+        }
+    }
+
+    // Quick Note & Timer actions
+    if (item->target == L"fire:open_notes") {
+        std::wstring np = get_notes_path();
+        if (!std::filesystem::exists(np)) append_quick_note(L"Created Fire notes");
+        hide_popup();
+        ShellExecuteW(nullptr, L"open", np.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    if (item->target.rfind(L"fire:note:", 0) == 0) {
+        append_quick_note(item->target.substr(10));
+        hide_popup();
+        return;
+    }
+    if (item->target == L"fire:start_timer" && pending_timer_sec_ > 0) {
+        timer_label_ = pending_timer_label_;
+        timer_end_sec_ = now_epoch_sec() + pending_timer_sec_;
+        SetTimer(hwnd(), kTimerCountdown, static_cast<UINT>(pending_timer_sec_) * 1000u, nullptr);
+        hide_popup();
+        return;
+    }
+
     if (item->kind == SourceKind::Group) {
         if (item->target.rfind(L"fire:scope:", 0) == 0) {
             std::wstring sname = item->target.substr(11);
@@ -762,6 +898,10 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
             else if (sname == L"windows")  scope_ = ScopeFilter::Windows;
             else if (sname == L"settings") scope_ = ScopeFilter::Settings;
             else if (sname == L"system")   scope_ = ScopeFilter::System;
+            else if (sname == L"audio") {
+                scope_ = ScopeFilter::Audio;
+                audio_items_ = enumerate_audio_outputs();
+            }
             else if (sname == L"clip")     scope_ = ScopeFilter::Clip;
             else if (sname == L"procs") {
                 scope_ = ScopeFilter::Procs;
@@ -802,10 +942,26 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         }
     }
 
-    bool direct_paste = ctrl_mod && (item->kind == SourceKind::Clip || item->kind == SourceKind::Snippet);
-    SpecialAction act = execute_item(*item, ctrl_mod, config_.volume_step);
+    // Parameterized command substitution ({1} replaced by arguments after first space in query)
+    Item exec_copy = *item;
+    size_t ph1 = exec_copy.args.find(L"{1}");
+    if (ph1 != std::wstring::npos) {
+        size_t sp_arg = query_.find(L' ');
+        std::wstring user_arg = (sp_arg != std::wstring::npos && sp_arg + 1 < query_.size())
+            ? query_.substr(sp_arg + 1) : L"";
+        exec_copy.args.replace(ph1, 3, user_arg);
+    }
+
+    bool direct_paste = ctrl_mod && (exec_copy.kind == SourceKind::Clip || exec_copy.kind == SourceKind::Snippet);
+    SpecialAction act = execute_item(exec_copy, ctrl_mod, config_.volume_step);
     switch (act) {
-        case SpecialAction::KeepOpen:     sync_view(); break;
+        case SpecialAction::KeepOpen:
+            if (exec_copy.kind == SourceKind::Audio) {
+                audio_items_ = enumerate_audio_outputs();
+                rebuild_matches();
+            }
+            sync_view();
+            break;
         case SpecialAction::RefreshProcs:
             proc_items_ = enumerate_processes(config_);
             rebuild_matches();
@@ -1071,6 +1227,15 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
                     q = q.substr(2);
                 }
                 if (!q.empty()) query_everything_async(hwnd(), q, config_.everything_max);
+                out = 0;
+                return true;
+            }
+            if (wp == kTimerCountdown) {
+                KillTimer(hwnd(), kTimerCountdown);
+                timer_end_sec_ = 0;
+                std::wstring msg = L"Timer finished: " + timer_label_;
+                MessageBeep(MB_ICONINFORMATION);
+                MessageBoxW(nullptr, msg.c_str(), L"Fire Timer", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
                 out = 0;
                 return true;
             }

@@ -34,6 +34,13 @@ bool toggle_autostart();
 // Sends Ctrl+V to the newly focused window (for direct paste from Clip/Snippet).
 void send_ctrl_v();
 
+// Switches default Windows audio playback device by endpoint ID.
+bool set_default_audio_output(const std::wstring& device_id);
+
+// Appends a timestamped quick note to fire_notes.md next to fire.exe.
+std::wstring get_notes_path();
+void append_quick_note(const std::wstring& note_text);
+
 // Executes an Item (or returns a SpecialAction if it's a built-in fire:* command).
 SpecialAction execute_item(const Item& item, bool run_as_admin = false, int volume_step = 5);
 

@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <ctime>
 #include <cwctype>
+#include <fstream>
+#include <sstream>
 
 namespace fire {
 
@@ -183,6 +185,65 @@ void send_ctrl_v() {
     SendInput(4, inputs, sizeof(INPUT));
 }
 
+// Minimal COM declaration for Windows IPolicyConfig (used to switch default audio output device).
+struct __declspec(uuid("f8679f50-850a-41cf-9c72-430f290290c8")) IPolicyConfig : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(PCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, void*, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, INT, PINT64, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+
+static const CLSID CLSID_CPolicyConfigClient = {
+    0x870af99c, 0x171d, 0x4f9e, {0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9}
+};
+
+bool set_default_audio_output(const std::wstring& device_id) {
+    Microsoft::WRL::ComPtr<IPolicyConfig> cfg;
+    if (FAILED(CoCreateInstance(CLSID_CPolicyConfigClient, nullptr, CLSCTX_ALL,
+                                __uuidof(IPolicyConfig), reinterpret_cast<void**>(cfg.GetAddressOf())))) {
+        return false;
+    }
+    HRESULT hr1 = cfg->SetDefaultEndpoint(device_id.c_str(), eConsole);
+    cfg->SetDefaultEndpoint(device_id.c_str(), eMultimedia);
+    cfg->SetDefaultEndpoint(device_id.c_str(), eCommunications);
+    return SUCCEEDED(hr1);
+}
+
+std::wstring get_notes_path() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring path(buf);
+    size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path = path.substr(0, slash + 1);
+    return path + L"fire_notes.md";
+}
+
+void append_quick_note(const std::wstring& note_text) {
+    std::wstring path = get_notes_path();
+    auto now = std::time(nullptr);
+    std::tm tm_val{};
+    localtime_s(&tm_val, &now);
+    wchar_t ts[32]{};
+    wcsftime(ts, 32, L"%Y-%m-%d %H:%M", &tm_val);
+
+    std::wstring line = L"- [" + std::wstring(ts) + L"] " + note_text + L"\r\n";
+    int len = WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return;
+    std::string utf8(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()), utf8.data(), len, nullptr, nullptr);
+
+    std::ofstream f(path, std::ios::binary | std::ios::app);
+    if (f.is_open()) f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+}
+
 SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step) {
     if (item.target == L"fire:config") return SpecialAction::OpenConfig;
     if (item.target == L"fire:reload") return SpecialAction::Reload;
@@ -225,6 +286,12 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
         }
         copy_text_to_clipboard(item.target);
         return SpecialAction::None;
+    }
+
+    // Audio output device switcher -> set default playback device & keep open
+    if (item.kind == SourceKind::Audio) {
+        set_default_audio_output(item.target);
+        return SpecialAction::KeepOpen;
     }
 
     // Running process -> terminate PID and refresh process list
@@ -318,11 +385,57 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
         std::wstring ext = lower_ext(item.target);
         if (ext == L".ps1") {
             std::wstring ps_args = L"-NoExit -ExecutionPolicy Bypass -File \"" + item.target + L"\"";
-            const wchar_t* verb = run_as_admin ? L"runas" : L"open";
+            // Multi-launch commands separated by ";;" (e.g. "wt.exe ;; notepad.exe")
+    std::wstring full_cmd = item.args.empty() ? item.target : (item.target + L" " + item.args);
+    if (full_cmd.find(L";;") != std::wstring::npos) {
+        size_t start = 0;
+        while (start < full_cmd.size()) {
+            size_t sep = full_cmd.find(L";;", start);
+            std::wstring part = (sep == std::wstring::npos) ? full_cmd.substr(start) : full_cmd.substr(start, sep - start);
+            size_t s0 = 0; while (s0 < part.size() && iswspace(part[s0])) ++s0;
+            size_t s1 = part.size(); while (s1 > s0 && iswspace(part[s1 - 1])) --s1;
+            part = part.substr(s0, s1 - s0);
+            if (!part.empty()) {
+                size_t sp = part.find(L' ');
+                std::wstring t = (sp == std::wstring::npos) ? part : part.substr(0, sp);
+                std::wstring a = (sp == std::wstring::npos) ? L"" : part.substr(sp + 1);
+                ShellExecuteW(nullptr, run_as_admin ? L"runas" : L"open",
+                              t.c_str(), a.empty() ? nullptr : a.c_str(), nullptr, SW_SHOWNORMAL);
+            }
+            if (sep == std::wstring::npos) break;
+            start = sep + 2;
+        }
+        return SpecialAction::None;
+    }
+
+    const wchar_t* verb = run_as_admin ? L"runas" : L"open";
             ShellExecuteW(nullptr, verb, L"powershell.exe", ps_args.c_str(),
                           item.workdir.empty() ? nullptr : item.workdir.c_str(), SW_SHOWNORMAL);
             return SpecialAction::None;
         }
+    }
+
+    // Multi-launch commands separated by ";;" (e.g. "wt.exe ;; notepad.exe")
+    std::wstring full_cmd = item.args.empty() ? item.target : (item.target + L" " + item.args);
+    if (full_cmd.find(L";;") != std::wstring::npos) {
+        size_t start = 0;
+        while (start < full_cmd.size()) {
+            size_t sep = full_cmd.find(L";;", start);
+            std::wstring part = (sep == std::wstring::npos) ? full_cmd.substr(start) : full_cmd.substr(start, sep - start);
+            size_t s0 = 0; while (s0 < part.size() && iswspace(part[s0])) ++s0;
+            size_t s1 = part.size(); while (s1 > s0 && iswspace(part[s1 - 1])) --s1;
+            part = part.substr(s0, s1 - s0);
+            if (!part.empty()) {
+                size_t sp = part.find(L' ');
+                std::wstring t = (sp == std::wstring::npos) ? part : part.substr(0, sp);
+                std::wstring a = (sp == std::wstring::npos) ? L"" : part.substr(sp + 1);
+                ShellExecuteW(nullptr, run_as_admin ? L"runas" : L"open",
+                              t.c_str(), a.empty() ? nullptr : a.c_str(), nullptr, SW_SHOWNORMAL);
+            }
+            if (sep == std::wstring::npos) break;
+            start = sep + 2;
+        }
+        return SpecialAction::None;
     }
 
     const wchar_t* verb = run_as_admin ? L"runas" : L"open";

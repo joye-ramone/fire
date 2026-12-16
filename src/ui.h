@@ -22,6 +22,7 @@ enum class ScopeFilter {
     Procs,    // Visual pos 8 ('8Procs', F8)
     Files,    // Visual pos 9 ('9Files', F9)
     System,   // Drill-down only ("System & Audio »")
+    Audio,    // Drill-down only ("Audio Output Devices »")
 };
 
 class LauncherWindow {
@@ -71,11 +72,21 @@ private:
     std::vector<Item>        window_items_;
     std::vector<Item>        clip_items_;
     std::vector<Item>        proc_items_;
+    std::vector<Item>        audio_items_;
+    std::vector<Item>        path_items_;
     std::vector<Item>        everything_items_;
     Item                     shell_item_;
     Item                     calc_item_;
     Item                     web_item_;
+    Item                     note_item_;
+    Item                     timer_item_;
     std::vector<MatchResult> matches_;
+
+    // Active countdown timer state
+    int64_t      timer_end_sec_ = 0;
+    std::wstring timer_label_;
+    int          pending_timer_sec_ = 0;
+    std::wstring pending_timer_label_;
 
     // Interaction state
     std::wstring      query_;

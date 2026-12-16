@@ -12,13 +12,15 @@ enum class SourceKind {
     Setting,
     Custom,
     Tool,     // Indexed from [folders] (e.g. C:\tools)
-    File,     // Everything IPC
+    File,     // Everything IPC / Live Path Browser
     Window,   // Open top-level window switcher
     Clip,     // Clipboard history
     Proc,     // Running process (Enter terminates)
     Snippet,  // Text snippet / generator (Enter copies)
     Repo,     // Git repo / project folder
     Ssh,      // ~/.ssh/config host
+    Audio,    // Audio output device switcher
+    Bookmark, // Chrome / Edge / Brave bookmark
     Calc,     // Quick calculator (Enter copies result)
     Web,      // Web search template ([web])
     System,   // Power / audio / system actions
@@ -27,22 +29,24 @@ enum class SourceKind {
 
 inline const wchar_t* source_tag(SourceKind kind) {
     switch (kind) {
-        case SourceKind::Group:   return L"<Menu>";
-        case SourceKind::App:     return L"<App>";
-        case SourceKind::Setting: return L"<Setting>";
-        case SourceKind::Custom:  return L"<Custom>";
-        case SourceKind::Tool:    return L"<Tool>";
-        case SourceKind::File:    return L"<File>";
-        case SourceKind::Window:  return L"<Window>";
-        case SourceKind::Clip:    return L"<Clip>";
-        case SourceKind::Proc:    return L"<Proc>";
-        case SourceKind::Snippet: return L"<Snip>";
-        case SourceKind::Repo:    return L"<Repo>";
-        case SourceKind::Ssh:     return L"<SSH>";
-        case SourceKind::Calc:    return L"<Calc>";
-        case SourceKind::Web:     return L"<Web>";
-        case SourceKind::System:  return L"<System>";
-        case SourceKind::Shell:   return L"<Cmd>";
+        case SourceKind::Group:    return L"<Menu>";
+        case SourceKind::App:      return L"<App>";
+        case SourceKind::Setting:  return L"<Setting>";
+        case SourceKind::Custom:   return L"<Custom>";
+        case SourceKind::Tool:     return L"<Tool>";
+        case SourceKind::File:     return L"<File>";
+        case SourceKind::Window:   return L"<Window>";
+        case SourceKind::Clip:     return L"<Clip>";
+        case SourceKind::Proc:     return L"<Proc>";
+        case SourceKind::Snippet:  return L"<Snip>";
+        case SourceKind::Repo:     return L"<Repo>";
+        case SourceKind::Ssh:      return L"<SSH>";
+        case SourceKind::Audio:    return L"<Audio>";
+        case SourceKind::Bookmark: return L"<Web>";
+        case SourceKind::Calc:     return L"<Calc>";
+        case SourceKind::Web:      return L"<Web>";
+        case SourceKind::System:   return L"<System>";
+        case SourceKind::Shell:    return L"<Cmd>";
     }
     return L"";
 }
@@ -114,6 +118,7 @@ struct AppConfig {
     bool         enable_clipboard  = true;
     bool         enable_processes  = true;
     bool         enable_ssh        = true;
+    bool         enable_bookmarks  = true;
     bool         enable_everything = true;
     bool         show_hotkeys      = true;
     int          everything_max    = 25;

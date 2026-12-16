@@ -213,6 +213,8 @@ AppConfig load_config(const std::wstring& path) {
                 cfg.enable_processes = parse_bool(val, cfg.enable_processes);
             } else if (lk == L"enable_ssh") {
                 cfg.enable_ssh = parse_bool(val, cfg.enable_ssh);
+            } else if (lk == L"enable_bookmarks") {
+                cfg.enable_bookmarks = parse_bool(val, cfg.enable_bookmarks);
             } else if (lk == L"enable_everything") {
                 cfg.enable_everything = parse_bool(val, cfg.enable_everything);
             } else if (lk == L"show_hotkeys") {

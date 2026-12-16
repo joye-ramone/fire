@@ -36,6 +36,12 @@ std::vector<Item> enumerate_open_windows(HWND self_hwnd, const AppConfig& config
 // Enumerates running processes sorted by memory usage (descending).
 std::vector<Item> enumerate_processes(const AppConfig& config);
 
+// Enumerates active audio output devices (speakers, headphones, monitors).
+std::vector<Item> enumerate_audio_outputs();
+
+// Lists entries in a filesystem directory matching `path_query` (e.g. "C:\Windows\sy").
+std::vector<Item> browse_filesystem_path(const std::wstring& path_query, const AppConfig& config);
+
 // Sends a non-blocking IPC search query to Voidtools Everything (if running).
 bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results);
 
