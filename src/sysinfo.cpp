@@ -2,6 +2,8 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
@@ -163,19 +165,13 @@ std::vector<farui::InfoRow> SysInfoSampler::sample(const VolumeState& vol,
     return rows;
 }
 
-std::optional<farui::IconPixels> extract_icon_bgra(const std::wstring& path) {
-    if (path.empty()) return std::nullopt;
-
-    SHFILEINFOW sfi{};
-    if (!SHGetFileInfoW(path.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) || !sfi.hIcon) {
-        return std::nullopt;
-    }
-
+static std::optional<farui::IconPixels> hicon_to_bgra(HICON hicon) {
+    if (!hicon) return std::nullopt;
     constexpr int kSz = 32;
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = kSz;
-    bmi.bmiHeader.biHeight = -kSz; // top-down
+    bmi.bmiHeader.biHeight = -kSz;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -189,7 +185,7 @@ std::optional<farui::IconPixels> extract_icon_bgra(const std::wstring& path) {
     if (dib && bits) {
         HGDIOBJ old = SelectObject(memdc, dib);
         memset(bits, 0, kSz * kSz * 4);
-        DrawIconEx(memdc, 0, 0, sfi.hIcon, kSz, kSz, 0, nullptr, DI_NORMAL);
+        DrawIconEx(memdc, 0, 0, hicon, kSz, kSz, 0, nullptr, DI_NORMAL);
         SelectObject(memdc, old);
 
         farui::IconPixels px;
@@ -198,7 +194,6 @@ std::optional<farui::IconPixels> extract_icon_bgra(const std::wstring& path) {
         px.bgra.resize(kSz * kSz * 4);
         memcpy(px.bgra.data(), bits, kSz * kSz * 4);
 
-        // Premultiply alpha for Direct2D D2D1_ALPHA_MODE_PREMULTIPLIED
         bool any_alpha = false;
         for (size_t i = 0; i < px.bgra.size(); i += 4) {
             if (px.bgra[i + 3] != 0) { any_alpha = true; break; }
@@ -216,8 +211,131 @@ std::optional<farui::IconPixels> extract_icon_bgra(const std::wstring& path) {
     if (dib) DeleteObject(dib);
     DeleteDC(memdc);
     ReleaseDC(nullptr, screen);
-    DestroyIcon(sfi.hIcon);
     return result;
+}
+
+static std::optional<farui::IconPixels> extract_dll_icon(const wchar_t* dll, int index) {
+    HICON hicon = nullptr;
+    if (ExtractIconExW(dll, index, &hicon, nullptr, 1) > 0 && hicon) {
+        auto res = hicon_to_bgra(hicon);
+        DestroyIcon(hicon);
+        return res;
+    }
+    return std::nullopt;
+}
+
+static std::optional<farui::IconPixels> extract_shell_item_icon(const std::wstring& parsing_name) {
+    Microsoft::WRL::ComPtr<IShellItemImageFactory> factory;
+    if (FAILED(SHCreateItemFromParsingName(parsing_name.c_str(), nullptr,
+                                           IID_PPV_ARGS(factory.GetAddressOf())))) {
+        return std::nullopt;
+    }
+    HBITMAP hbmp = nullptr;
+    SIZE sz{32, 32};
+    if (FAILED(factory->GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK, &hbmp)) || !hbmp) {
+        return std::nullopt;
+    }
+
+    BITMAP bm{};
+    std::optional<farui::IconPixels> result;
+    if (GetObjectW(hbmp, sizeof(bm), &bm) > 0 && bm.bmWidth > 0 && bm.bmHeight > 0) {
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = bm.bmWidth;
+        bmi.bmiHeader.biHeight = -bm.bmHeight;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        farui::IconPixels px;
+        px.width = bm.bmWidth;
+        px.height = bm.bmHeight;
+        px.bgra.resize(static_cast<size_t>(bm.bmWidth) * static_cast<size_t>(bm.bmHeight) * 4);
+
+        HDC dc = GetDC(nullptr);
+        if (GetDIBits(dc, hbmp, 0, static_cast<UINT>(bm.bmHeight), px.bgra.data(), &bmi, DIB_RGB_COLORS) > 0) {
+            bool any_alpha = false;
+            for (size_t i = 0; i < px.bgra.size(); i += 4) {
+                if (px.bgra[i + 3] != 0) { any_alpha = true; break; }
+            }
+            for (size_t i = 0; i < px.bgra.size(); i += 4) {
+                uint8_t a = any_alpha ? px.bgra[i + 3] : 255;
+                px.bgra[i + 0] = static_cast<uint8_t>((px.bgra[i + 0] * a) / 255);
+                px.bgra[i + 1] = static_cast<uint8_t>((px.bgra[i + 1] * a) / 255);
+                px.bgra[i + 2] = static_cast<uint8_t>((px.bgra[i + 2] * a) / 255);
+                px.bgra[i + 3] = a;
+            }
+            result = std::move(px);
+        }
+        ReleaseDC(nullptr, dc);
+    }
+    DeleteObject(hbmp);
+    return result;
+}
+
+std::optional<farui::IconPixels> extract_icon_bgra(const std::wstring& path) {
+    if (path.empty()) return std::nullopt;
+
+    // 1. Fire internal actions -> our embedded Fire icon
+    if (path.rfind(L"fire:", 0) == 0) {
+        HICON ico = static_cast<HICON>(LoadImageW(
+            GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR));
+        if (ico) {
+            auto res = hicon_to_bgra(ico);
+            DestroyIcon(ico);
+            return res;
+        }
+        return std::nullopt;
+    }
+
+    // 2. Windows Settings (ms-settings:*) -> native Settings gear icon
+    if (path.rfind(L"ms-settings:", 0) == 0) {
+        SHFILEINFOW sfi{};
+        if (SHGetFileInfoW(L"C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe", 0,
+                           &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) && sfi.hIcon) {
+            auto res = hicon_to_bgra(sfi.hIcon);
+            DestroyIcon(sfi.hIcon);
+            return res;
+        }
+        return extract_dll_icon(L"shell32.dll", 316);
+    }
+
+    // 3. Built-in System / Audio / Power actions
+    if (path.rfind(L"sys:", 0) == 0) {
+        if (path.rfind(L"sys:vol", 0) == 0 || path == L"sys:micmute") {
+            return extract_dll_icon(L"shell32.dll", 168);
+        }
+        if (path == L"sys:lock")     return extract_dll_icon(L"shell32.dll", 47);
+        if (path == L"sys:emptybin") return extract_dll_icon(L"shell32.dll", 31);
+        return extract_dll_icon(L"shell32.dll", 27); // sleep / restart / shutdown / signout
+    }
+
+    // 4. UWP Store Apps & Special Folders (shell:AppsFolder\..., shell:Downloads, ...)
+    if (path.rfind(L"shell:", 0) == 0) {
+        return extract_shell_item_icon(path);
+    }
+
+    // 5. Web URLs / Bookmarks
+    if (path.rfind(L"http://", 0) == 0 || path.rfind(L"https://", 0) == 0) {
+        return extract_dll_icon(L"shell32.dll", 13);
+    }
+
+    // 6. Filesystem paths OR bare executables/tools in PATH (wt.exe, cmd.exe, ncpa.cpl, devmgmt.msc)
+    std::wstring resolved = path;
+    if (path.find(L'\\') == std::wstring::npos && path.find(L'/') == std::wstring::npos) {
+        wchar_t found[MAX_PATH]{};
+        if (SearchPathW(nullptr, path.c_str(), L".exe", MAX_PATH, found, nullptr) > 0) {
+            resolved = found;
+        }
+    }
+
+    SHFILEINFOW sfi{};
+    if (!SHGetFileInfoW(resolved.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) || !sfi.hIcon) {
+        return std::nullopt;
+    }
+    auto res = hicon_to_bgra(sfi.hIcon);
+    DestroyIcon(sfi.hIcon);
+    return res;
 }
 
 } // namespace fire

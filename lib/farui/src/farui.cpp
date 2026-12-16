@@ -714,13 +714,9 @@ void PopupWindow::render() {
         float icon_y = std::round(st_top + (status_h_ - icon_sz) * 0.5f);
         D2D1_RECT_F icon_rc = D2D1::RectF(content_l, icon_y, content_l + icon_sz, icon_y + icon_sz);
 
-        // Always reserve the 32x32 icon slot so text never jumps when async icon finishes loading
+        // Always reserve the 32x32 icon slot (blank background until async icon finishes loading)
         if (status_icon_bmp_) {
             rt_->DrawBitmap(status_icon_bmp_.Get(), icon_rc);
-        } else {
-            rt_->DrawRectangle(D2D1::RectF(icon_rc.left + 0.5f, icon_rc.top + 0.5f,
-                                           icon_rc.right - 0.5f, icon_rc.bottom - 0.5f),
-                               brush_dim_fg_.Get(), 1.0f);
         }
 
         float text_l = content_l + icon_sz + 10.0f * s;

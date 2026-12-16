@@ -448,24 +448,28 @@ void LauncherWindow::sync_view() {
             cached_autostart_ = is_autostart_enabled();
         }
 
-        // Resolve or debounce async 32x32 icon extraction for selected filesystem item
+        // Resolve or debounce async 32x32 icon extraction for selected item
         KillTimer(hwnd(), kTimerIconDebounce);
         current_icon_ptr_ = nullptr;
         current_icon_id_ = 0;
         pending_icon_path_.clear();
         if (config_.show_selected_icon && sel && !sel->target.empty() &&
-            (sel->kind == SourceKind::App || sel->kind == SourceKind::Tool ||
-             sel->kind == SourceKind::File || sel->kind == SourceKind::Repo ||
-             sel->kind == SourceKind::Custom)) {
-            auto it = icon_cache_.find(sel->target);
+            sel->kind != SourceKind::Window && sel->kind != SourceKind::Clip &&
+            sel->kind != SourceKind::Proc && sel->kind != SourceKind::Calc &&
+            sel->kind != SourceKind::Snippet) {
+            // Share one cached icon key for all ms-settings:* URIs and all web URLs
+            std::wstring icon_key = sel->target;
+            if (icon_key.rfind(L"ms-settings:", 0) == 0) icon_key = L"ms-settings:";
+            else if (icon_key.rfind(L"http://", 0) == 0 || icon_key.rfind(L"https://", 0) == 0) icon_key = L"https://";
+            else if (icon_key.rfind(L"fire:", 0) == 0) icon_key = L"fire:";
+
+            auto it = icon_cache_.find(icon_key);
             if (it != icon_cache_.end()) {
                 current_icon_ptr_ = &it->second.pixels;
                 current_icon_id_ = it->second.id;
-            } else if (sel->target.rfind(L"fire:", 0) != 0 &&
-                       sel->target.rfind(L"shell:", 0) != 0 &&
-                       sel->target.rfind(L"ms-settings:", 0) != 0) {
-                pending_icon_path_ = sel->target;
-                SetTimer(hwnd(), kTimerIconDebounce, 50, nullptr);
+            } else {
+                pending_icon_path_ = icon_key;
+                SetTimer(hwnd(), kTimerIconDebounce, 40, nullptr);
             }
         }
     }
@@ -1471,11 +1475,16 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             uint64_t id = ++next_icon_id_;
             auto [it, _] = icon_cache_.insert_or_assign(p, CachedIcon{id, std::move(px)});
             if (is_visible() && !matches_.empty() && selected_ >= 0 &&
-                selected_ < static_cast<int>(matches_.size()) &&
-                matches_[selected_].item && matches_[selected_].item->target == p) {
-                current_icon_ptr_ = &it->second.pixels;
-                current_icon_id_ = it->second.id;
-                sync_view();
+                selected_ < static_cast<int>(matches_.size()) && matches_[selected_].item) {
+                std::wstring cur_key = matches_[selected_].item->target;
+                if (cur_key.rfind(L"ms-settings:", 0) == 0) cur_key = L"ms-settings:";
+                else if (cur_key.rfind(L"http://", 0) == 0 || cur_key.rfind(L"https://", 0) == 0) cur_key = L"https://";
+                else if (cur_key.rfind(L"fire:", 0) == 0) cur_key = L"fire:";
+                if (cur_key == p) {
+                    current_icon_ptr_ = &it->second.pixels;
+                    current_icon_id_ = it->second.id;
+                    sync_view();
+                }
             }
             out = 0;
             return true;
