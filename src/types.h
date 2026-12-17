@@ -29,6 +29,9 @@ enum class SourceKind {
     Web,      // Web search template ([web])
     System,   // Power / audio / system actions
     Shell,    // Raw '> cmd'
+    Env,      // Environment variable / PATH entry (env:)
+    Net,      // Network adapter / IP / DNS info (net:)
+    Symbol,   // Unicode & technical symbols (sym:)
 };
 
 inline const wchar_t* source_tag(SourceKind kind) {
@@ -55,6 +58,9 @@ inline const wchar_t* source_tag(SourceKind kind) {
         case SourceKind::Web:      return L"<Web>";
         case SourceKind::System:   return L"<System>";
         case SourceKind::Shell:    return L"<Cmd>";
+        case SourceKind::Env:      return L"<Env>";
+        case SourceKind::Net:      return L"<Net>";
+        case SourceKind::Symbol:   return L"<Sym>";
     }
     return L"";
 }
@@ -74,6 +80,7 @@ struct Item {
     std::wstring keywords;   // extra searchable terms
     SourceKind   kind = SourceKind::App;
     bool         is_folder = false; // for SourceKind::File (Everything / Path Browser)
+    bool         pinned = false;    // for SourceKind::Clip (pinned clips stay at top)
     wchar_t      hotkey = 0; // optional Far-style single-key mnemonic
     int          frecency = 0;
     int          rating_bonus = 0; // precomputed from [ratings]
@@ -84,6 +91,7 @@ struct Item {
 
 inline const wchar_t* item_tag(const Item& it) {
     if (it.kind == SourceKind::File && it.is_folder) return L"<Folder>";
+    if (it.kind == SourceKind::Clip && it.pinned) return L"<Pin>";
     return source_tag(it.kind);
 }
 
@@ -163,7 +171,7 @@ struct AppConfig {
     bool         show_selected_icon = true;
     bool         always_on_top     = true;
     bool         enable_tab_prefixes = true;
-    int          everything_max    = 25;
+    int          everything_max    = 200;
     int          everything_min_len = 2;
     int          volume_step       = 5;
     Theme        theme;

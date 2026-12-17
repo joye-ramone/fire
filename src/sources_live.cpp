@@ -430,7 +430,7 @@ bool is_everything_available() {
     return FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr) != nullptr;
 }
 
-bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results) {
+bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results, uint32_t offset) {
     HWND everything_hwnd = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
     if (!everything_hwnd) return false;
 
@@ -442,7 +442,7 @@ bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_
     q->reply_hwnd = static_cast<DWORD>(reinterpret_cast<uintptr_t>(reply_hwnd));
     q->reply_copydata_message = kEverythingReplyId;
     q->search_flags = 0;
-    q->offset = 0;
+    q->offset = offset;
     q->max_results = static_cast<DWORD>(max_results);
     if (!query.empty()) {
         memcpy(q->search_string, query.data(), query_chars * sizeof(wchar_t));
@@ -461,13 +461,15 @@ bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_
         reinterpret_cast<WPARAM>(reply_hwnd),
         reinterpret_cast<LPARAM>(&cds),
         SMTO_ABORTIFHUNG | SMTO_NORMAL,
-        50,
+        250,
         &result);
     return ok != 0;
 }
 
-std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config, uint32_t* out_total) {
+std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config,
+                                         uint32_t* out_total, uint32_t* out_raw_count) {
     if (out_total) *out_total = 0;
+    if (out_raw_count) *out_raw_count = 0;
     std::vector<Item> results;
     if (!cds || cds->dwData != kEverythingReplyId || !cds->lpData) return results;
     if (cds->cbData < sizeof(EverythingIpcListW)) return results;
@@ -480,6 +482,7 @@ std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppCon
     if (count > static_cast<DWORD>(config.everything_max)) {
         count = static_cast<DWORD>(config.everything_max);
     }
+    if (out_raw_count) *out_raw_count = count;
 
     results.reserve(count);
     for (DWORD i = 0; i < count; ++i) {
@@ -567,6 +570,276 @@ bool open_everything_window(const std::wstring& search_query) {
                                   args.empty() ? nullptr : args.c_str(),
                                   nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<uintptr_t>(res) > 32;
+}
+
+std::vector<Item> enumerate_env_vars(const AppConfig& config) {
+    std::vector<Item> out;
+    LPWCH block = GetEnvironmentStringsW();
+    if (!block) return out;
+
+    std::vector<std::pair<std::wstring, std::wstring>> pairs;
+    for (const wchar_t* p = block; *p != L'\0'; p += wcslen(p) + 1) {
+        if (*p == L'=') continue; // skip internal "=C:" drive entries
+        const wchar_t* eq = wcschr(p, L'=');
+        if (!eq || eq == p) continue;
+        pairs.emplace_back(std::wstring(p, static_cast<size_t>(eq - p)), std::wstring(eq + 1));
+    }
+    FreeEnvironmentStringsW(block);
+
+    std::sort(pairs.begin(), pairs.end(), [](const auto& a, const auto& b) {
+        return to_lower_str(a.first) < to_lower_str(b.first);
+    });
+
+    for (const auto& [k, v] : pairs) {
+        Item item;
+        item.title = k;
+        item.target = v;
+        item.subtitle = k + L"=" + v;
+        item.keywords = v;
+        item.kind = SourceKind::Env;
+        if (!is_excluded(config, item)) out.push_back(std::move(item));
+
+        if (_wcsicmp(k.c_str(), L"PATH") == 0 && !v.empty()) {
+            std::wstringstream ps(v);
+            std::wstring seg;
+            int idx = 0;
+            while (std::getline(ps, seg, L';')) {
+                if (seg.empty()) continue;
+                Item pi;
+                pi.title = L"PATH[" + std::to_wstring(idx++) + L"]";
+                pi.target = seg;
+                pi.subtitle = seg;
+                pi.keywords = L"path env " + seg;
+                pi.kind = SourceKind::Env;
+                if (!is_excluded(config, pi)) out.push_back(std::move(pi));
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<Item> enumerate_network_info(const AppConfig& config) {
+    std::vector<Item> out;
+    ULONG buf_len = 16384;
+    std::vector<uint8_t> buf(buf_len);
+    ULONG flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
+    ULONG res = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr,
+                                     reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &buf_len);
+    if (res == ERROR_BUFFER_OVERFLOW) {
+        buf.resize(buf_len);
+        res = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr,
+                                   reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &buf_len);
+    }
+    if (res != NO_ERROR) return out;
+
+    auto format_sockaddr = [](const SOCKET_ADDRESS& sa) -> std::wstring {
+        if (!sa.lpSockaddr) return {};
+        wchar_t ip[64]{};
+        if (sa.lpSockaddr->sa_family == AF_INET) {
+            auto* a4 = reinterpret_cast<const sockaddr_in*>(sa.lpSockaddr);
+            if (InetNtopW(AF_INET, &a4->sin_addr, ip, 64)) return ip;
+        } else if (sa.lpSockaddr->sa_family == AF_INET6) {
+            auto* a6 = reinterpret_cast<const sockaddr_in6*>(sa.lpSockaddr);
+            if (InetNtopW(AF_INET6, &a6->sin6_addr, ip, 64)) return ip;
+        }
+        return {};
+    };
+
+    auto add_net = [&](const std::wstring& title, const std::wstring& val,
+                       const std::wstring& desc, const std::wstring& kw) {
+        if (val.empty()) return;
+        Item it;
+        it.title = title;
+        it.target = val;
+        it.subtitle = desc;
+        it.keywords = kw + L" " + val + L" " + desc;
+        it.kind = SourceKind::Net;
+        if (!is_excluded(config, it)) out.push_back(std::move(it));
+    };
+
+    for (auto* a = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()); a; a = a->Next) {
+        if (a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        if (a->OperStatus != IfOperStatusUp) continue;
+
+        std::wstring fname = a->FriendlyName ? a->FriendlyName : L"Adapter";
+        std::wstring desc = a->Description ? a->Description : fname;
+
+        for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+            std::wstring ip = format_sockaddr(u->Address);
+            if (ip.empty()) continue;
+            bool v4 = (u->Address.lpSockaddr->sa_family == AF_INET);
+            add_net(fname + (v4 ? L" (IPv4)" : L" (IPv6)"), ip, desc,
+                    v4 ? L"ip ipv4 address local lan wifi ethernet" : L"ip ipv6 address");
+        }
+        for (auto* gw = a->FirstGatewayAddress; gw; gw = gw->Next) {
+            std::wstring ip = format_sockaddr(gw->Address);
+            if (!ip.empty()) {
+                add_net(fname + L" (Gateway)", ip, desc, L"gateway router default ip");
+            }
+        }
+        int dns_idx = 0;
+        for (auto* dns = a->FirstDnsServerAddress; dns && dns_idx < 3; dns = dns->Next) {
+            std::wstring ip = format_sockaddr(dns->Address);
+            if (!ip.empty() && ip.rfind(L"fec0:", 0) != 0) {
+                add_net(fname + L" (DNS)", ip, desc, L"dns nameserver ip");
+                ++dns_idx;
+            }
+        }
+        if (a->PhysicalAddressLength == 6) {
+            wchar_t mac[32]{};
+            swprintf_s(mac, L"%02X:%02X:%02X:%02X:%02X:%02X",
+                       a->PhysicalAddress[0], a->PhysicalAddress[1], a->PhysicalAddress[2],
+                       a->PhysicalAddress[3], a->PhysicalAddress[4], a->PhysicalAddress[5]);
+            add_net(fname + L" (MAC)", mac, desc, L"mac hardware physical address");
+        }
+    }
+    return out;
+}
+
+std::vector<Item> enumerate_recent_files(const AppConfig& config) {
+    std::vector<Item> out;
+    PWSTR raw_path = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Recent, 0, nullptr, &raw_path)) || !raw_path) {
+        return out;
+    }
+    fs::path recent_dir(raw_path);
+    CoTaskMemFree(raw_path);
+
+    std::error_code ec;
+    if (!fs::exists(recent_dir, ec) || !fs::is_directory(recent_dir, ec)) return out;
+
+    struct LnkEntry {
+        fs::path         path;
+        fs::file_time_type mtime;
+    };
+    std::vector<LnkEntry> lnks;
+    for (auto it = fs::directory_iterator(recent_dir, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        fs::path p = it->path();
+        if (to_lower_str(p.extension().wstring()) != L".lnk") continue;
+        auto mt = it->last_write_time(ec);
+        if (!ec) lnks.push_back({std::move(p), mt});
+    }
+
+    std::sort(lnks.begin(), lnks.end(), [](const LnkEntry& a, const LnkEntry& b) {
+        return a.mtime > b.mtime;
+    });
+
+    Microsoft::WRL::ComPtr<IShellLinkW> sl;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(sl.GetAddressOf())))) {
+        return out;
+    }
+    Microsoft::WRL::ComPtr<IPersistFile> pf;
+    if (FAILED(sl.As(&pf))) return out;
+
+    std::unordered_set<std::wstring> seen;
+    for (const auto& entry : lnks) {
+        if (out.size() >= 60) break;
+        if (FAILED(pf->Load(entry.path.c_str(), STGM_READ))) continue;
+
+        wchar_t target_buf[MAX_PATH]{};
+        if (FAILED(sl->GetPath(target_buf, MAX_PATH, nullptr, SLGP_RAWPATH)) || !target_buf[0]) continue;
+        // Skip UNC/network paths to avoid stalls on offline shares
+        if (target_buf[0] == L'\\' && target_buf[1] == L'\\') continue;
+
+        fs::path tp(target_buf);
+        std::wstring key = to_lower_str(tp.wstring());
+        if (seen.contains(key)) continue;
+        if (!fs::exists(tp, ec)) continue;
+        seen.insert(key);
+
+        bool is_dir = fs::is_directory(tp, ec);
+        std::wstring name = tp.filename().wstring();
+        if (name.empty()) name = tp.wstring();
+
+        Item item;
+        item.title = name;
+        item.target = tp.wstring();
+        item.workdir = is_dir ? tp.wstring() : tp.parent_path().wstring();
+        item.subtitle = tp.wstring();
+        item.keywords = is_dir ? L"recent folder dir" : L"recent file";
+        item.kind = SourceKind::File;
+        item.is_folder = is_dir;
+        if (!is_excluded(config, item)) out.push_back(std::move(item));
+    }
+    return out;
+}
+
+std::vector<Item> enumerate_symbols() {
+    struct SymDef {
+        const wchar_t* sym;
+        const wchar_t* name;
+        const wchar_t* kw;
+    };
+    static constexpr SymDef kSyms[] = {
+        { L"\u2192", L"Right Arrow",       L"arrow right next to ->" },
+        { L"\u2190", L"Left Arrow",        L"arrow left back <-" },
+        { L"\u2191", L"Up Arrow",          L"arrow up" },
+        { L"\u2193", L"Down Arrow",        L"arrow down" },
+        { L"\u2194", L"Left-Right Arrow",  L"arrow both <-> bidirectional" },
+        { L"\u21D2", L"Double Right Arrow",L"implies arrow =>" },
+        { L"\u21D4", L"Double Left-Right", L"iff equivalent <=>" },
+        { L"\u21B5", L"Return / Enter",    L"enter newline crlf" },
+        { L"\u2713", L"Check Mark",        L"check ok yes done tick" },
+        { L"\u2714", L"Heavy Check Mark",  L"check ok yes done bold" },
+        { L"\u2717", L"Ballot X / Cross",  L"cross no fail cancel x" },
+        { L"\u26A0", L"Warning Sign",      L"warn alert caution triangle" },
+        { L"\u2605", L"Black Star",        L"star favorite rating" },
+        { L"\u2606", L"White Star",        L"star outline favorite" },
+        { L"\u2014", L"Em Dash",           L"dash long -- emdash" },
+        { L"\u2013", L"En Dash",           L"dash range - endash" },
+        { L"\u2022", L"Bullet",            L"bullet dot list point" },
+        { L"\u00B7", L"Middle Dot",        L"dot interpunct sep" },
+        { L"\u2026", L"Ellipsis",          L"dots three ..." },
+        { L"\u00BB", L"Right Guillemet",   L"chevron quote >> submenu" },
+        { L"\u00AB", L"Left Guillemet",    L"chevron quote <<" },
+        { L"\u00A7", L"Section Sign",      L"section legal paragraph" },
+        { L"\u00B6", L"Pilcrow",           L"paragraph mark" },
+        { L"\u00A9", L"Copyright",         L"copyright (c)" },
+        { L"\u00AE", L"Registered",        L"registered (r)" },
+        { L"\u2122", L"Trademark",         L"trademark tm" },
+        { L"\u00B1", L"Plus-Minus",        L"plus minus +- tolerance" },
+        { L"\u00D7", L"Multiplication",    L"times multiply x cross" },
+        { L"\u00F7", L"Division",          L"divide slash" },
+        { L"\u2248", L"Approximately",     L"approx almost equal ~=" },
+        { L"\u2260", L"Not Equal",         L"neq != not equal" },
+        { L"\u2264", L"Less or Equal",     L"le <= less equal" },
+        { L"\u2265", L"Greater or Equal",  L"ge >= greater equal" },
+        { L"\u221E", L"Infinity",          L"infinity inf forever" },
+        { L"\u221A", L"Square Root",       L"sqrt root radical" },
+        { L"\u00B0", L"Degree",            L"degree temp celsius fahrenheit angle" },
+        { L"\u00B5", L"Micro (mu)",        L"micro mu us um" },
+        { L"\u03C0", L"Pi",                L"pi greek 3.14" },
+        { L"\u0394", L"Delta",             L"delta diff change triangle" },
+        { L"\u03A3", L"Sigma (Sum)",       L"sigma sum total" },
+        { L"\u03A9", L"Omega (Ohm)",       L"omega ohm resistance" },
+        { L"\u03BB", L"Lambda",            L"lambda func" },
+        { L"\u00B2", L"Superscript 2",     L"squared power 2 ^2" },
+        { L"\u00B3", L"Superscript 3",     L"cubed power 3 ^3" },
+        { L"\u00BD", L"One Half (1/2)",    L"half fraction 0.5" },
+        { L"\u20AC", L"Euro",              L"euro eur currency money" },
+        { L"\u00A3", L"Pound Sterling",    L"pound gbp currency money" },
+        { L"\u00A5", L"Yen / Yuan",        L"yen jpy cny currency money" },
+        { L"\u20B4", L"Hryvnia",           L"hryvnia uah currency money" },
+        { L"\u2318", L"Command Key",       L"cmd mac apple key" },
+        { L"\u2325", L"Option Key",        L"alt option key" },
+        { L"\u21E7", L"Shift Key",         L"shift key" },
+    };
+
+    std::vector<Item> out;
+    out.reserve(std::size(kSyms));
+    for (const auto& s : kSyms) {
+        Item it;
+        it.title = std::wstring(s.sym) + L"   " + s.name;
+        it.target = s.sym;
+        it.subtitle = std::wstring(s.name) + L"   (Enter: Copy  Ctrl+Enter: Paste)";
+        it.keywords = std::wstring(s.name) + L" " + s.kw;
+        it.kind = SourceKind::Symbol;
+        out.push_back(std::move(it));
+    }
+    return out;
 }
 
 } // namespace fire

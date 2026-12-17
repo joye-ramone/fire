@@ -202,6 +202,11 @@ std::vector<Item> load_clipboard_history(const std::wstring& path) {
     while (std::getline(ss, line) && clips.size() < 50) {
         if (!line.empty() && line.back() == L'\r') line.pop_back();
         if (line.empty()) continue;
+        bool pinned = false;
+        if (line.rfind(L"PIN\t", 0) == 0) {
+            pinned = true;
+            line = line.substr(4);
+        }
         std::wstring text = unescape_clip(line);
         if (text.empty()) continue;
 
@@ -210,6 +215,7 @@ std::vector<Item> load_clipboard_history(const std::wstring& path) {
         item.subtitle = item.title;
         item.target = std::move(text);
         item.kind = SourceKind::Clip;
+        item.pinned = pinned;
         clips.push_back(std::move(item));
     }
     return clips;
@@ -221,7 +227,8 @@ void save_clipboard_history(const std::wstring& path, const std::vector<Item>& c
     buf.reserve(clips.size() * 128);
     for (const auto& c : clips) {
         if (c.target.empty()) continue;
-        buf += wide_to_utf8(escape_clip(c.target) + L"\n");
+        std::wstring pfx = c.pinned ? L"PIN\t" : L"";
+        buf += wide_to_utf8(pfx + escape_clip(c.target) + L"\n");
     }
     write_file_async(path, std::move(buf));
 }

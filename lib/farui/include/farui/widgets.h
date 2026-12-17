@@ -92,8 +92,10 @@ void draw_radio(Canvas& cv, const Rect& area, bool selected,
 // Far-style centered modal confirm/alert overlay drawn on top of any window.
 struct ModalDialog {
     bool         open = false;
+    bool         is_input = false; // if true, shows editable text input box
     std::wstring title = L" CONFIRM ";
     std::wstring message;
+    std::wstring input_text;
     std::wstring ok_label = L" OK ";
     std::wstring cancel_label; // empty -> single-button Alert
     int          focused_btn = 0; // 0 = OK, 1 = Cancel

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "console_window.h"
+#include "file_viewer.h"
 #include "farui/farui.h"
 #include "history.h"
 #include "settings_dialog.h"
@@ -32,8 +33,12 @@ enum class ScopeFilter {
     System,   // Drill-down only ("System & Audio »")
     Audio,    // Drill-down only ("Audio Output Devices »")
     Tile,     // Drill-down only ("Window Tiling »")
-    Ports,    // Drill-down / "port:" ("Listening Ports »")
-    Services, // Drill-down / "svc:" ("Windows Services »")
+    Ports,       // Drill-down / "port:" ("Listening Ports »")
+    Services,    // Drill-down / "svc:" ("Windows Services »")
+    Env,         // Type filter "env:" (Environment Variables & PATH)
+    Net,         // Type filter "net:" / "ip:" (Network adapters, IPs, DNS, MAC)
+    RecentFiles, // Type filter "recent:" (Windows Recent files/folders)
+    Symbols,     // Type filter "sym:" (Unicode & technical symbols)
 };
 
 enum class ActiveMode {
@@ -66,12 +71,14 @@ private:
     farui::ViewModel build_view_model() const;
     void sync_view();
 
-    void rebuild_matches();
+    void rebuild_matches(bool preserve_scroll = false);
     void trigger_everything_if_needed();
+    void maybe_load_more_everything();
     void start_async_index();
     void start_async_procs();
     void start_async_ports();
     void start_async_services();
+    void start_async_recent_files();
     void start_async_path(const std::wstring& path_q);
     void start_async_icon(const std::wstring& path);
     void start_prewarm_recent_icons();
@@ -110,12 +117,19 @@ private:
     std::vector<Item>        proc_items_;
     std::vector<Item>        port_items_;
     std::vector<Item>        service_items_;
+    std::vector<Item>        env_items_;
+    std::vector<Item>        net_items_;
+    std::vector<Item>        recent_file_items_;
+    std::vector<Item>        symbol_items_;
     std::vector<Item>        audio_items_;
     std::vector<Item>        path_items_;
     std::vector<Item>        everything_items_;
     std::wstring             everything_query_;
     std::wstring             pending_everything_query_;
     uint32_t                 everything_total_ = 0;
+    uint32_t                 everything_raw_loaded_ = 0;
+    uint32_t                 pending_everything_offset_ = 0;
+    bool                     everything_loading_more_ = false;
     int                      everything_filter_idx_ = 0; // 0=All, 1=Files, 2=Folders, 3..8=Groups
     bool                     everything_available_ = false;
     Item                     shell_item_;
@@ -170,16 +184,19 @@ private:
     uint64_t          proc_gen_ = 0;
     uint64_t          port_gen_ = 0;
     uint64_t          service_gen_ = 0;
+    uint64_t          recent_gen_ = 0;
     uint64_t          path_gen_ = 0;
     bool              indexing_ = false;
     bool              procs_loading_ = false;
     bool              ports_loading_ = false;
     bool              services_loading_ = false;
+    bool              recent_loading_ = false;
     std::wstring      last_path_query_;
     std::vector<Item> pending_static_items_;
     std::vector<Item> pending_proc_items_;
     std::vector<Item> pending_port_items_;
     std::vector<Item> pending_service_items_;
+    std::vector<Item> pending_recent_file_items_;
     std::vector<Item> pending_path_items_;
 
     // Right-side SysInfo + async 32x32 selected-item icon cache
@@ -200,16 +217,21 @@ private:
     const farui::IconPixels*       current_icon_ptr_ = nullptr;
     uint64_t                       current_icon_id_ = 0;
 
-    // Previously focused window (for Window Tiling) + destructive-action confirmation modal
+    // Previously focused window (for Window Tiling) + confirmation/input modal
     HWND               prev_fg_hwnd_ = nullptr;
     farui::ModalDialog confirm_dialog_;
     Item               pending_confirm_item_;
     bool               pending_confirm_ctrl_ = false;
+    std::function<void(const std::wstring&)> modal_on_ok_;
 
     HINSTANCE          hinst_ = nullptr;
     TetrisWindow       tetris_;
     SettingsDialog     settings_dlg_;
     ConsoleWindow      console_win_;
+    FileViewerWindow   viewer_win_;
+    FileViewerWindow   quick_view_;
+    bool               quick_view_open_ = false;
+    std::wstring       pending_qv_path_;
     bool               console_keep_fire_open_ = false;
 };
 

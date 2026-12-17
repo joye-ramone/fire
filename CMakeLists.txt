@@ -31,6 +31,7 @@ add_executable(fire WIN32
     src/tetris.cpp
     src/settings_dialog.cpp
     src/console_window.cpp
+    src/file_viewer.cpp
     src/launcher.cpp
     src/ui.cpp
     src/ui_actions.cpp
@@ -58,6 +59,7 @@ target_link_libraries(fire PRIVATE
     iphlpapi
     ws2_32
     bcrypt
+    windowscodecs
 )
 
 set_target_properties(fire PROPERTIES

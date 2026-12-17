@@ -58,6 +58,7 @@ public:
     bool  is_visible() const { return visible_; }
     bool  is_focused() const { return focused_; }
     float dpi_scale() const { return dpi_scale_; }
+    WindowMode mode() const { return mode_; }
     int   width() const { return win_w_; }
     int   height() const { return win_h_; }
     Canvas& canvas() { return canvas_; }

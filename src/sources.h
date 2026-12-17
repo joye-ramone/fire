@@ -45,6 +45,18 @@ std::vector<Item> enumerate_services(const AppConfig& config);
 // Enumerates active audio output devices (speakers, headphones, monitors).
 std::vector<Item> enumerate_audio_outputs();
 
+// Enumerates environment variables and individual PATH entries (env:).
+std::vector<Item> enumerate_env_vars(const AppConfig& config);
+
+// Enumerates active network adapters, IPv4/IPv6 addresses, gateways, DNS, and MACs (net:).
+std::vector<Item> enumerate_network_info(const AppConfig& config);
+
+// Enumerates recently opened Windows files/folders from %APPDATA%\Microsoft\Windows\Recent (recent:).
+std::vector<Item> enumerate_recent_files(const AppConfig& config);
+
+// Returns built-in Unicode & technical symbols table (sym:).
+std::vector<Item> enumerate_symbols();
+
 // Lists entries in a filesystem directory matching `path_query` (e.g. "C:\Windows\sy").
 std::vector<Item> browse_filesystem_path(const std::wstring& path_query, const AppConfig& config);
 
@@ -52,10 +64,11 @@ std::vector<Item> browse_filesystem_path(const std::wstring& path_query, const A
 bool is_everything_available();
 
 // Sends a non-blocking IPC search query to Voidtools Everything (if running).
-bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results);
+bool query_everything_async(HWND reply_hwnd, const std::wstring& query, int max_results, uint32_t offset = 0);
 
 // Parses a WM_COPYDATA reply from Everything into File Items (filtered by config.exclude_patterns).
-std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config, uint32_t* out_total = nullptr);
+std::vector<Item> parse_everything_reply(const COPYDATASTRUCT* cds, const AppConfig& config,
+                                         uint32_t* out_total = nullptr, uint32_t* out_raw_count = nullptr);
 
 // Opens/activates the Voidtools Everything GUI window, optionally pre-filled with `search_query`.
 bool open_everything_window(const std::wstring& search_query);

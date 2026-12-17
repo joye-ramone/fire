@@ -309,9 +309,130 @@ std::optional<CalcResult> eval_unit_conversion(const std::wstring& raw) {
     return CalcResult{ val_str + L" " + ut->disp, format_number(val) + L" " + uf->disp + L" -> " + ut->disp };
 }
 
+std::optional<CalcResult> eval_date_time(const std::wstring& expr, bool explicit_prefix) {
+    std::wstring s;
+    size_t a = 0; while (a < expr.size() && iswspace(expr[a])) ++a;
+    size_t b = expr.size(); while (b > a && iswspace(expr[b - 1])) --b;
+    s = expr.substr(a, b - a);
+    if (s.empty()) return std::nullopt;
+
+    std::wstring lo = s;
+    for (auto& c : lo) c = static_cast<wchar_t>(towlower(c));
+
+    auto format_local = [](time_t ts, bool with_time) -> std::wstring {
+        std::tm lt{};
+        localtime_s(&lt, &ts);
+        wchar_t buf[64]{};
+        wcsftime(buf, 64, with_time ? L"%Y-%m-%d %H:%M (%a)" : L"%Y-%m-%d (%a)", &lt);
+        return buf;
+    };
+
+    auto parse_iso_date = [](const std::wstring& tok, time_t& out_ts) -> bool {
+        int y = 0, m = 0, d = 0;
+        if (swscanf_s(tok.c_str(), L"%d-%d-%d", &y, &m, &d) != 3) return false;
+        if (y < 1970 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+        std::tm tm_v{};
+        tm_v.tm_year = y - 1900;
+        tm_v.tm_mon = m - 1;
+        tm_v.tm_mday = d;
+        tm_v.tm_hour = 12;
+        tm_v.tm_isdst = -1;
+        time_t t = mktime(&tm_v);
+        if (t == -1) return false;
+        out_ts = t;
+        return true;
+    };
+
+    time_t now_ts = std::time(nullptr);
+
+    // 1. "now" / "today" (explicit Calc Mode only so normal search isn't noisy)
+    if (explicit_prefix && (lo == L"now" || lo == L"today")) {
+        std::tm ut{};
+        gmtime_s(&ut, &now_ts);
+        wchar_t ubuf[32]{};
+        wcsftime(ubuf, 32, L"%H:%M UTC", &ut);
+        return CalcResult{
+            format_local(now_ts, lo == L"now"),
+            std::wstring(ubuf) + L" | Unix " + std::to_wstring(static_cast<long long>(now_ts))
+        };
+    }
+
+    // 2. "now + 14d" / "today - 3w" / "now + 90m" / "now + 5h"
+    if (lo.rfind(L"now", 0) == 0 || lo.rfind(L"today", 0) == 0) {
+        size_t pos = (lo[0] == L'n') ? 3 : 5;
+        while (pos < lo.size() && iswspace(lo[pos])) ++pos;
+        if (pos < lo.size() && (lo[pos] == L'+' || lo[pos] == L'-')) {
+            int sign = (lo[pos] == L'+') ? 1 : -1;
+            ++pos;
+            while (pos < lo.size() && iswspace(lo[pos])) ++pos;
+            std::wstring rest = lo.substr(pos);
+            if (rest.size() >= 2) {
+                wchar_t unit = rest.back();
+                long long mult = 0;
+                if (unit == L's') mult = 1;
+                else if (unit == L'm') mult = 60;
+                else if (unit == L'h') mult = 3600;
+                else if (unit == L'd') mult = 86400;
+                else if (unit == L'w') mult = 86400 * 7;
+                if (mult > 0) {
+                    try {
+                        long long n = std::stoll(rest.substr(0, rest.size() - 1));
+                        time_t target = now_ts + sign * n * mult;
+                        bool show_time = (unit == L's' || unit == L'm' || unit == L'h');
+                        return CalcResult{ format_local(target, show_time), s };
+                    } catch (...) {}
+                }
+            }
+        }
+    }
+
+    // 3. Date difference: "2026-12-31 - now" or "2026-12-31 - 2026-01-01"
+    if (size_t minus = lo.find(L" - "); minus != std::wstring::npos) {
+        std::wstring lhs = lo.substr(0, minus);
+        std::wstring rhs = lo.substr(minus + 3);
+        time_t t1 = 0, t2 = 0;
+        bool ok1 = (lhs == L"now" || lhs == L"today") ? (t1 = now_ts, true) : parse_iso_date(lhs, t1);
+        bool ok2 = (rhs == L"now" || rhs == L"today") ? (t2 = now_ts, true) : parse_iso_date(rhs, t2);
+        if (ok1 && ok2) {
+            long long days = static_cast<long long>(std::llround(std::difftime(t1, t2) / 86400.0));
+            return CalcResult{ std::to_wstring(days) + L" days", s };
+        }
+    }
+
+    // 4. Timezone conversion: "15:00 utc to local" / "18:30 local to utc"
+    if (lo.find(L"utc") != std::wstring::npos && lo.find(L"local") != std::wstring::npos) {
+        int hh = -1, mm = -1;
+        if (swscanf_s(lo.c_str(), L"%d:%d", &hh, &mm) == 2 && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+            TIME_ZONE_INFORMATION tzi{};
+            DWORD tz_state = GetTimeZoneInformation(&tzi);
+            LONG bias_min = tzi.Bias;
+            if (tz_state == TIME_ZONE_ID_DAYLIGHT) bias_min += tzi.DaylightBias;
+            else if (tz_state == TIME_ZONE_ID_STANDARD) bias_min += tzi.StandardBias;
+            // Windows Bias: UTC = Local + Bias  =>  Local = UTC - Bias
+            bool utc_to_local = (lo.find(L"utc") < lo.find(L"local"));
+            int total_min = hh * 60 + mm + (utc_to_local ? -bias_min : bias_min);
+            int day_shift = 0;
+            while (total_min < 0) { total_min += 1440; --day_shift; }
+            while (total_min >= 1440) { total_min -= 1440; ++day_shift; }
+            wchar_t outbuf[48]{};
+            swprintf_s(outbuf, L"%02d:%02d %s%s",
+                       total_min / 60, total_min % 60,
+                       utc_to_local ? L"Local" : L"UTC",
+                       day_shift > 0 ? L" (+1d)" : (day_shift < 0 ? L" (-1d)" : L""));
+            return CalcResult{ outbuf, s };
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::optional<CalcResult> eval_math_ex(const std::wstring& expr, bool explicit_prefix) {
+    // Check for offline date / timezone math ("now + 14d", "2026-12-31 - now", "15:00 utc to local")
+    if (auto dt = eval_date_time(expr, explicit_prefix)) {
+        return dt;
+    }
+
     // Check for 10-digit Unix timestamp (e.g. 1700000000 .. 2500000000)
     {
         std::wstring trimmed;

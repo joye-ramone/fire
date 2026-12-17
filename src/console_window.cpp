@@ -82,6 +82,7 @@ void ConsoleWindow::open(HINSTANCE hinst,
         farui::WindowEvents ev;
         ev.on_paint = [this](farui::Canvas& cv, const farui::Rect& r) { paint(cv, r); };
         ev.on_keydown = [this](WPARAM vk, bool, bool) { on_keydown(vk); };
+        ev.on_char = [this](wchar_t ch) { on_char(ch); };
         ev.on_mouse_leave = [this]() {
             if (close_hovered_) { close_hovered_ = false; win_.invalidate(); }
         };
@@ -153,13 +154,23 @@ void ConsoleWindow::open(HINSTANCE hinst,
     win_.set_theme(theme_);
     win_.set_topmost(topmost);
     float s = win_.dpi_scale();
-    win_.show_centered(static_cast<int>(std::round(1160.0f * s)),
-                       static_cast<int>(std::round(700.0f * s)), 0.08f);
+    int w = (saved_w_ > 300) ? saved_w_ : static_cast<int>(std::round(1160.0f * s));
+    int h = (saved_h_ > 200) ? saved_h_ : static_cast<int>(std::round(700.0f * s));
+    win_.show_centered(w, h, 0.08f);
+    find_open_ = false;
+    find_query_.clear();
+    find_match_line_ = -1;
     start_process();
 }
 
 void ConsoleWindow::close() {
-    if (win_.hwnd()) KillTimer(win_.hwnd(), kTimerConsoleTick);
+    if (win_.hwnd()) {
+        if (win_.width() > 300 && win_.height() > 200) {
+            saved_w_ = win_.width();
+            saved_h_ = win_.height();
+        }
+        KillTimer(win_.hwnd(), kTimerConsoleTick);
+    }
     stop_process();
     win_.hide();
     auto cb = std::move(on_close_);
@@ -402,12 +413,101 @@ void ConsoleWindow::copy_all_output() {
     }
 }
 
+void ConsoleWindow::on_char(wchar_t ch) {
+    if (!find_open_) return;
+    if (ch >= 32 && ch != 127) {
+        find_query_.push_back(ch);
+        jump_find_match(0);
+        win_.invalidate();
+    }
+}
+
+void ConsoleWindow::jump_find_match(int dir) {
+    if (find_query_.empty()) {
+        find_match_line_ = -1;
+        return;
+    }
+    std::wstring qlo = find_query_;
+    for (auto& c : qlo) c = static_cast<wchar_t>(towlower(c));
+
+    std::lock_guard<std::mutex> lock(state_->mtx);
+    int n = static_cast<int>(state_->lines.size());
+    if (n == 0) { find_match_line_ = -1; return; }
+
+    auto matches_at = [&](int idx) -> bool {
+        const auto& ln = state_->lines[idx];
+        if (ln.size() < qlo.size()) return false;
+        std::wstring lo = ln;
+        for (auto& c : lo) c = static_cast<wchar_t>(towlower(c));
+        return lo.find(qlo) != std::wstring::npos;
+    };
+
+    int start = (find_match_line_ < 0 || find_match_line_ >= n) ? 0 : find_match_line_;
+    if (dir > 0) start = (start + 1) % n;
+    else if (dir < 0) start = (start - 1 + n) % n;
+
+    for (int step = 0; step < n; ++step) {
+        int idx = (dir < 0) ? ((start - step + n) % n) : ((start + step) % n);
+        if (matches_at(idx)) {
+            find_match_line_ = idx;
+            auto_scroll_ = false;
+            scroll_top_ = std::max(0, idx - last_view_lines_ / 3);
+            return;
+        }
+    }
+    find_match_line_ = -1;
+}
+
 void ConsoleWindow::on_keydown(WPARAM vk) {
     bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
+    if (ctrl && vk == 'F') {
+        find_open_ = !find_open_;
+        if (!find_open_) find_match_line_ = -1;
+        win_.invalidate();
+        return;
+    }
+
+    if (find_open_) {
+        if (vk == VK_ESCAPE) {
+            find_open_ = false;
+            find_match_line_ = -1;
+            win_.invalidate();
+            return;
+        }
+        if (vk == VK_BACK) {
+            if (!find_query_.empty()) {
+                find_query_.pop_back();
+                jump_find_match(0);
+                win_.invalidate();
+            }
+            return;
+        }
+        if (vk == VK_RETURN || vk == VK_F3) {
+            jump_find_match(shift ? -1 : 1);
+            win_.invalidate();
+            return;
+        }
+        return;
+    }
+
     if (vk == VK_ESCAPE) {
         close();
+        return;
+    }
+
+    if (vk == VK_F3 && !find_query_.empty()) {
+        jump_find_match(shift ? -1 : 1);
+        win_.invalidate();
+        return;
+    }
+
+    if (!ctrl && vk == 'W') {
+        wrap_lines_ = !wrap_lines_;
+        toast_ = wrap_lines_ ? L"Wrap: ON" : L"Wrap: OFF";
+        toast_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+        win_.invalidate();
         return;
     }
 
@@ -533,8 +633,8 @@ void ConsoleWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
 
     std::wstring box_title = L" CONSOLE: " + title_ + status_tag + L" ";
     std::wstring hints = is_running
-        ? L" Ctrl+C:Stop  Ctrl+Shift+C:Copy  F5/R:Re-run  Esc:Close "
-        : L" Ctrl+C:Copy All  F5/R:Re-run  Up/Dn/PgUp/PgDn:Scroll  Esc:Close ";
+        ? L" Ctrl+C:Stop  Ctrl+F:Find  W:Wrap  F5/R:Re-run  Esc:Close "
+        : L" Ctrl+C:Copy  Ctrl+F:Find  W:Wrap  F5/R:Re-run  Esc:Close ";
 
     auto box = cv.double_box(bounds, box_title, hints, true, close_hovered_);
     close_rc_ = box.close_rect;
@@ -554,6 +654,19 @@ void ConsoleWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
 
     cv.hline(box.inner.x, box.inner.right(), hdr_rc.bottom() + 2.0f * s, t.border, 1.0f);
 
+    if (find_open_) {
+        farui::Rect find_rc = inner.split_bottom(hdr_h, 4.0f * s);
+        cv.fill_rect(find_rc, t.input_bg);
+        cv.stroke_rect(find_rc, t.prompt_fg, 1.0f);
+        std::wstring ftxt = L"Find: " + find_query_ + L"_";
+        if (!find_query_.empty()) {
+            ftxt += (find_match_line_ >= 0)
+                ? (L"   [Line " + std::to_wstring(find_match_line_ + 1) + L"  Enter/F3:Next]")
+                : L"   [No match]";
+        }
+        cv.text(find_rc.inset(6.0f * s, 0.0f), ftxt, t.match_fg, farui::FontRole::Small, farui::Align::Left, true);
+    }
+
     farui::Rect text_area = inner;
     text_area.w = std::max(40.0f, text_area.w - 10.0f * s);
 
@@ -561,14 +674,31 @@ void ConsoleWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
         cv.text(text_area, is_running ? L"Running..." : L"(no output)",
                 t.item_dim_fg, farui::FontRole::Small, farui::Align::Center);
     } else {
-        for (size_t i = 0; i < vis_lines.size(); ++i) {
+        float ch_w = std::max(6.0f, cv.measure_text_width(L"M", farui::FontRole::Small));
+        size_t max_cols = std::max<size_t>(20, static_cast<size_t>(text_area.w / ch_w));
+        int draw_row = 0;
+        for (size_t i = 0; i < vis_lines.size() && draw_row < vis; ++i) {
+            int abs_idx = scroll_top_ + static_cast<int>(i);
             const std::wstring& ln = vis_lines[i];
-            farui::Rect lrc{ text_area.x, text_area.y + static_cast<float>(i) * line_h, text_area.w, line_h };
+            bool is_found = (find_match_line_ >= 0 && abs_idx == find_match_line_);
             uint32_t col = t.item_fg;
             if (!ln.empty() && (ln.rfind(L"[Error]", 0) == 0 || ln.rfind(L"^C", 0) == 0)) {
                 col = 0xFF6666;
             }
-            cv.text(lrc, ln, col, farui::FontRole::Small, farui::Align::Left, true);
+            if (!wrap_lines_ || ln.size() <= max_cols) {
+                farui::Rect lrc{ text_area.x, text_area.y + static_cast<float>(draw_row) * line_h, text_area.w, line_h };
+                if (is_found) cv.fill_rect(lrc, t.sel_bg);
+                cv.text(lrc, ln, is_found ? t.sel_fg : col, farui::FontRole::Small, farui::Align::Left, true);
+                ++draw_row;
+            } else {
+                for (size_t pos = 0; pos < ln.size() && draw_row < vis; pos += max_cols) {
+                    farui::Rect lrc{ text_area.x, text_area.y + static_cast<float>(draw_row) * line_h, text_area.w, line_h };
+                    if (is_found) cv.fill_rect(lrc, t.sel_bg);
+                    cv.text(lrc, std::wstring_view(ln).substr(pos, max_cols),
+                            is_found ? t.sel_fg : col, farui::FontRole::Small, farui::Align::Left, true);
+                    ++draw_row;
+                }
+            }
         }
     }
 

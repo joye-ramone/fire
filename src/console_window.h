@@ -54,6 +54,8 @@ private:
 
     void paint(farui::Canvas& cv, const farui::Rect& bounds);
     void on_keydown(WPARAM vk);
+    void on_char(wchar_t ch);
+    void jump_find_match(int dir);
 
     farui::Window win_;
     farui::Theme  theme_;
@@ -71,6 +73,12 @@ private:
     int  scroll_top_ = 0;
     bool auto_scroll_ = true;
     int  last_view_lines_ = 20;
+    bool wrap_lines_ = false;
+    bool find_open_ = false;
+    std::wstring find_query_;
+    int  find_match_line_ = -1;
+    int  saved_w_ = 1160;
+    int  saved_h_ = 700;
     std::wstring toast_;
     std::chrono::steady_clock::time_point toast_until_{};
 };

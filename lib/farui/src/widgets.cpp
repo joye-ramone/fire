@@ -303,8 +303,8 @@ void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
     // Dim backdrop
     cv.fill_rect(window_bounds, 0x000000, 0.65f);
 
-    float dw = std::min(window_bounds.w - 40.0f * s, std::round(460.0f * s));
-    float dh = std::round(138.0f * s);
+    float dw = std::min(window_bounds.w - 40.0f * s, std::round((is_input ? 540.0f : 460.0f) * s));
+    float dh = std::round((is_input ? 176.0f : 138.0f) * s);
     Rect dlg{
         std::round(window_bounds.x + (window_bounds.w - dw) * 0.5f),
         std::round(window_bounds.y + (window_bounds.h - dh) * 0.5f),
@@ -318,7 +318,17 @@ void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
     // Far Manager style horizontal divider above "{ OK }  [ Cancel ]" button strip
     Rect btn_row = inner.split_bottom(std::round(28.0f * s), 10.0f * s);
     cv.hline(box.inner.left(), box.inner.right(), btn_row.top() - 5.0f * s, t.border);
-    cv.text(inner, message, t.item_fg, FontRole::Main, Align::Center, true);
+
+    if (is_input) {
+        Rect lbl_rc = inner.split_top(std::round(24.0f * s), 6.0f * s);
+        cv.text(lbl_rc, message, t.item_fg, FontRole::Small, Align::Left, true);
+        Rect inp_rc = inner.split_top(std::round(30.0f * s));
+        cv.fill_rect(inp_rc, t.input_bg);
+        cv.stroke_rect(inp_rc, t.prompt_fg, 1.0f);
+        cv.text(inp_rc.inset(8.0f * s, 0.0f), input_text + L"_", t.input_fg, FontRole::Main, Align::Left, true);
+    } else {
+        cv.text(inner, message, t.item_fg, FontRole::Main, Align::Center, true);
+    }
 
     auto trim_lbl = [](std::wstring_view sv) {
         while (!sv.empty() && sv.front() == L' ') sv.remove_prefix(1);

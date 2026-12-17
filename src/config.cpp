@@ -342,7 +342,7 @@ AppConfig load_config(const std::wstring& path) {
             } else if (lk == L"enable_tab_prefixes") {
                 cfg.enable_tab_prefixes = parse_bool(val, cfg.enable_tab_prefixes);
             } else if (lk == L"everything_max") {
-                try { cfg.everything_max = std::clamp(std::stoi(val), 5, 100); } catch (...) {}
+                try { cfg.everything_max = std::clamp(std::stoi(val), 5, 2000); } catch (...) {}
             } else if (lk == L"everything_min_len") {
                 try { cfg.everything_min_len = std::clamp(std::stoi(val), 1, 10); } catch (...) {}
             } else if (lk == L"volume_step") {
@@ -575,21 +575,27 @@ uint32_t match_file_color(const AppConfig& config, const Item& item) {
     const auto& tgt = item.target;
     if (tgt == L"sys:restart" || tgt == L"sys:shutdown" || tgt == L"sys:signout" ||
         tgt == L"sys:emptybin" || tgt == L"fire:exit" ||
-        tgt == L"act:exclude" || tgt == L"act:exclude_file" || tgt == L"act:demote") {
-        return 0xFF6666; // Red: destructive / exit / exclude
+        tgt == L"act:exclude" || tgt == L"act:exclude_file" || tgt == L"act:demote" ||
+        tgt == L"act:delete_file" || tgt == L"act:win_close" || tgt == L"act:proc_restart" ||
+        tgt == L"act:clip_del") {
+        return 0xFF6666; // Red: destructive / exit / exclude / close / delete
     }
-    if (tgt == L"act:admin") {
-        return 0xFFAA44; // Amber: elevated admin action
+    if (tgt == L"act:admin" || tgt == L"act:cut_file") {
+        return 0xFFAA44; // Amber: elevated admin / cut
     }
     if (tgt == L"act:run_console" || tgt == L"act:repo_terminal" || tgt == L"act:repo_remote" ||
-        tgt == L"act:git_status" || tgt == L"act:git_pull" || tgt == L"act:git_log" ||
+        tgt == L"act:git_status" || tgt == L"act:git_pull" || tgt == L"act:git_fetch" ||
+        tgt == L"act:git_diff" || tgt == L"act:git_log" || tgt == L"act:git_branches" ||
+        tgt.rfind(L"act:git_checkout:", 0) == 0 ||
         tgt == L"act:open_editor" || tgt == L"act:open_fm" || tgt == L"act:open_folder" ||
-        tgt == L"act:boost" || tgt == L"act:paste_files" ||
+        tgt == L"act:proc_folder" || tgt == L"act:boost" || tgt == L"act:paste_files" ||
+        tgt == L"act:new_folder" || tgt == L"act:hash_file" || tgt == L"act:clip_pin" ||
+        tgt == L"act:view_file" ||
         item.kind == SourceKind::Fire) {
         return 0x55FF55; // Bright green: primary / Fire actions
     }
-    if (item.kind == SourceKind::Group) {
-        return 0xFFFF55; // Yellow: <Menu> submenus
+    if (item.kind == SourceKind::Group || (item.kind == SourceKind::Clip && item.pinned)) {
+        return 0xFFFF55; // Yellow: <Menu> submenus & pinned clips
     }
     return 0;
 }

@@ -284,20 +284,16 @@ Canvas::BoxMetrics Canvas::double_box(const Rect& outer, std::wstring_view title
 
     float box_h = std::round((theme_.font_size + 4.0f) * s);
 
+    float left_limit = outer.x + b2 + 12.0f * s;
+    float right_limit = outer.right() - b2 - 12.0f * s;
+
     if (!left_badge.empty()) {
         float lw = measure_text_width(left_badge, FontRole::Small);
         float lx = std::round(outer.x + b2 + 10.0f * s);
         float ly = std::round(outer.y + border_mid - box_h * 0.5f);
         fill_rect({ lx - 2.0f * s, outer.y, lw + 4.0f * s, b2 + 2.0f }, theme_.bg);
         text({ lx, ly, lw + 2.0f, box_h }, left_badge, theme_.hint_fg, FontRole::Small);
-    }
-
-    if (!title.empty()) {
-        float tw = measure_text_width(title, FontRole::Small);
-        float tx = std::round(outer.x + (outer.w - tw) * 0.5f);
-        float ty = std::round(outer.y + border_mid - box_h * 0.5f);
-        fill_rect({ tx - 4.0f * s, outer.y, tw + 8.0f * s, b2 + 2.0f }, theme_.bg);
-        text({ tx, ty, tw + 2.0f, box_h }, title, theme_.title_fg, FontRole::Small);
+        left_limit = lx + lw + 10.0f * s;
     }
 
     if (show_close_btn) {
@@ -312,14 +308,35 @@ Canvas::BoxMetrics Canvas::double_box(const Rect& outer, std::wstring_view title
         }
         text({ cx, cy, cw + 2.0f, box_h }, kClose,
              close_hovered ? theme_.match_fg : theme_.border, FontRole::Small);
+        right_limit = cx - 10.0f * s;
+    }
+
+    if (!title.empty() && right_limit > left_limit + 16.0f * s) {
+        float max_tw = right_limit - left_limit;
+        float raw_tw = measure_text_width(title, FontRole::Small);
+        bool clipped = (raw_tw > max_tw);
+        float tw = clipped ? max_tw : raw_tw;
+        float tx = std::round(outer.x + (outer.w - tw) * 0.5f);
+        tx = std::clamp(tx, left_limit, right_limit - tw);
+        float ty = std::round(outer.y + border_mid - box_h * 0.5f);
+        fill_rect({ tx - 4.0f * s, outer.y, tw + 8.0f * s, b2 + 2.0f }, theme_.bg);
+        text({ tx, ty, tw + 2.0f, box_h }, title, theme_.title_fg, FontRole::Small, Align::Left, clipped);
     }
 
     if (!bottom_hints.empty()) {
-        float hw = measure_text_width(bottom_hints, FontRole::Small);
-        float hx = std::round(outer.x + (outer.w - hw) * 0.5f);
-        float hy = std::round(outer.bottom() - border_mid - box_h * 0.5f);
-        fill_rect({ hx - 4.0f * s, outer.bottom() - b2 - 2.0f, hw + 8.0f * s, b2 + 2.0f }, theme_.bg);
-        text({ hx, hy, hw + 2.0f, box_h }, bottom_hints, theme_.hint_fg, FontRole::Small);
+        float b_left = outer.x + b2 + 12.0f * s;
+        float b_right = outer.right() - b2 - 12.0f * s;
+        float max_hw = std::max(0.0f, b_right - b_left);
+        if (max_hw > 16.0f * s) {
+            float raw_hw = measure_text_width(bottom_hints, FontRole::Small);
+            bool clipped = (raw_hw > max_hw);
+            float hw = clipped ? max_hw : raw_hw;
+            float hx = std::round(outer.x + (outer.w - hw) * 0.5f);
+            hx = std::clamp(hx, b_left, b_right - hw);
+            float hy = std::round(outer.bottom() - border_mid - box_h * 0.5f);
+            fill_rect({ hx - 4.0f * s, outer.bottom() - b2 - 2.0f, hw + 8.0f * s, b2 + 2.0f }, theme_.bg);
+            text({ hx, hy, hw + 2.0f, box_h }, bottom_hints, theme_.hint_fg, FontRole::Small, Align::Left, clipped);
+        }
     }
 
     return m;

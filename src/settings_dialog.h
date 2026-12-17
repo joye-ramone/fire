@@ -68,6 +68,20 @@ private:
     farui::Rect               size_inc_rc_{};
     farui::Rect               size_box_rc_{};
 
+    struct LayoutStepper {
+        std::wstring label;
+        std::wstring ini_key;
+        int          value = 0;
+        int          initial = 0;
+        int          min_v = 0;
+        int          max_v = 1000;
+        int          step = 1;
+        farui::Rect  dec_rc{};
+        farui::Rect  inc_rc{};
+        farui::Rect  box_rc{};
+    };
+    std::vector<LayoutStepper> steppers_;
+
     std::vector<CheckItem> checks_;
 
     // Focus index: 0..3 = theme radios, 4 = activation hotkey, 5 = font name, 6 = font size,

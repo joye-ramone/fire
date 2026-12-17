@@ -85,6 +85,11 @@ void SettingsDialog::open(HINSTANCE hinst,
     initial_font_idx_ = font_idx_;
     font_size_ = std::clamp(static_cast<int>(std::round(cfg.font_size)), 10, 32);
     initial_font_size_ = font_size_;
+    steppers_ = {
+        { L"Width (px):",  L"width",       cfg.width,       cfg.width,       420, 1600, 40, {}, {}, {} },
+        { L"Max Rows:",    L"max_visible", cfg.max_visible, cfg.max_visible,   5,   30,  1, {}, {}, {} },
+        { L"Detail Col:",  L"detail_col",  cfg.detail_col,  cfg.detail_col,  100,  600, 20, {}, {}, {} },
+    };
     checks_ = {
         { L"Start Menu Apps",        L"enable_apps",        0, cfg.enable_apps,       {} },
         { L"UWP / Store Apps",       L"enable_uwp",         0, cfg.enable_uwp,        {} },
@@ -125,6 +130,7 @@ void SettingsDialog::open(HINSTANCE hinst,
                         btn_save_.contains(fx, fy) || btn_ini_.contains(fx, fy) || btn_cancel_.contains(fx, fy);
             for (int i = 0; i < 4; ++i) if (radio_rects_[i].contains(fx, fy)) over = true;
             for (const auto& c : checks_) if (c.hitbox.contains(fx, fy)) over = true;
+            for (const auto& st : steppers_) if (st.box_rc.contains(fx, fy)) over = true;
             SetCursor(LoadCursorW(nullptr, over ? IDC_HAND : IDC_ARROW));
         };
         ev.on_mouse_down = [this](int x, int y, bool right, bool) {
@@ -179,6 +185,18 @@ void SettingsDialog::open(HINSTANCE hinst,
                 if (checks_[i].hitbox.contains(fx, fy)) {
                     checks_[i].value = !checks_[i].value;
                     focus_idx_ = 7 + static_cast<int>(i);
+                    win_.invalidate();
+                    return;
+                }
+            }
+            for (auto& st : steppers_) {
+                if (st.dec_rc.contains(fx, fy)) {
+                    st.value = std::clamp(st.value - st.step, st.min_v, st.max_v);
+                    win_.invalidate();
+                    return;
+                }
+                if (st.inc_rc.contains(fx, fy)) {
+                    st.value = std::clamp(st.value + st.step, st.min_v, st.max_v);
                     win_.invalidate();
                     return;
                 }
@@ -240,6 +258,11 @@ void SettingsDialog::save_and_close() {
     }
     if (font_size_ != initial_font_size_) {
         updates.push_back({ L"general", L"font_size", std::to_wstring(font_size_) });
+    }
+    for (const auto& st : steppers_) {
+        if (st.value != st.initial) {
+            updates.push_back({ L"general", st.ini_key, std::to_wstring(st.value) });
+        }
     }
 
     for (const auto& c : checks_) {
@@ -449,6 +472,27 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
         checks_[i].hitbox = { col.x, col.y + r * row_h, col.w, row_h };
         farui::draw_checkbox(cv, checks_[i].hitbox, checks_[i].value, checks_[i].label,
                              checks_[i].accel_idx, focus_idx_ == static_cast<int>(7 + i));
+    }
+
+    // Layout steppers in lower-right column under UI & Behavior checkboxes
+    float st_y = cols.second.y + (checks_.size() - kSourceCount) * row_h + 12.0f * s;
+    cv.section_divider(cols.second.left(), cols.second.right(), st_y, L" Layout ", L"[-]");
+    st_y += 16.0f * s;
+    for (auto& st : steppers_) {
+        farui::Rect srow{ cols.second.x, st_y, cols.second.w, row_h + 2.0f * s };
+        farui::Rect slbl = srow.split_left(128.0f * s, 6.0f * s);
+        cv.text(slbl, st.label, t.item_fg, farui::FontRole::Small);
+        st.box_rc = srow;
+        cv.fill_rect(st.box_rc, t.input_bg);
+        cv.stroke_rect(st.box_rc, t.border, 1.0f);
+        st.dec_rc = { st.box_rc.x, st.box_rc.y, 26.0f * s, st.box_rc.h };
+        st.inc_rc = { st.box_rc.right() - 26.0f * s, st.box_rc.y, 26.0f * s, st.box_rc.h };
+        farui::Rect smid{ st.dec_rc.right(), st.box_rc.y,
+                          std::max(10.0f, st.inc_rc.x - st.dec_rc.right()), st.box_rc.h };
+        cv.text(st.dec_rc, L"-", t.prompt_fg, farui::FontRole::Main, farui::Align::Center);
+        cv.text(st.inc_rc, L"+", t.prompt_fg, farui::FontRole::Main, farui::Align::Center);
+        cv.text(smid, std::to_wstring(st.value), t.item_fg, farui::FontRole::Small, farui::Align::Center);
+        st_y += row_h + 8.0f * s;
     }
 
     // 5. Far-style bracket buttons: { Save }  [ Edit INI ]  [ Cancel ]

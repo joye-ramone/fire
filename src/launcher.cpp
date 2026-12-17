@@ -342,8 +342,10 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
         return SpecialAction::KeepOpen;
     }
 
-    // Calculator result or Clipboard history item -> copy to clipboard
-    if (item.kind == SourceKind::Calc || item.kind == SourceKind::Clip) {
+    // Calculator, Clipboard, Env, Net, or Symbol item -> copy to clipboard
+    if (item.kind == SourceKind::Calc || item.kind == SourceKind::Clip ||
+        item.kind == SourceKind::Env || item.kind == SourceKind::Net ||
+        item.kind == SourceKind::Symbol) {
         copy_text_to_clipboard(item.target);
         return SpecialAction::None;
     }
