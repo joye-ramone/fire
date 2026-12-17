@@ -124,11 +124,17 @@ struct FolderRule {
     int                       max_depth = -1; // -1 = unlimited recursion
 };
 
+struct RepoRule {
+    std::wstring path;
+    int          max_depth = 1; // 1 = direct subfolders; use "path | depth=2" for nested groups
+};
+
 struct AppConfig {
     std::wstring font_name     = L"Consolas";
     float        font_size     = 18.0f;
     int          width         = 1040;
     int          max_visible   = 14;
+    int          detail_col    = 260;    // default X offset (px) for middle detail column
     uint32_t     hotkey_mods   = 0x0001; // MOD_ALT
     uint32_t     hotkey_vk     = 0x20;   // VK_SPACE
     std::wstring editor;                 // optional favorite editor for Quick Actions (e.g. "code", "notepad++")
@@ -158,7 +164,7 @@ struct AppConfig {
     std::vector<RatingRule>   rating_rules; // [ratings] pattern = +/-score
     std::vector<std::wstring> tool_folders; // paths for FolderWatcher
     std::vector<FolderRule>   folder_rules; // parsed [folders] rules with optional ext/depth filters
-    std::vector<std::wstring> repo_folders;   // e.g. C:\repos
+    std::vector<RepoRule>     repo_rules;   // [repos] git repo roots with optional depth=N
     std::vector<Item>         favorite_paths; // [paths] favorite start folders for Alt+\ Path Mode
     std::vector<WebSearchDef> web_searches;
     std::vector<Item>         custom_items;

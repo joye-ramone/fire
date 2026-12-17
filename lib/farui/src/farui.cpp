@@ -330,7 +330,7 @@ void PopupWindow::paint_main(Canvas& cv, const Rect& bounds) {
     // 4. Results list + Far Manager embedded right-border scrollbar
     list_area_ = body;
     draw_list_view(cv, list_area_, vm_.visible_rows, vm_.selected_in_view, hovered_row_,
-                   row_h_, vm_.empty_message);
+                   row_h_, vm_.empty_message, vm_.detail_col);
     cv.scrollbar(bounds.right() - box.border_mid, sep_y + 2.0f * s, status_sep_y - 2.0f * s,
                  vm_.total_items, vm_.max_visible, vm_.scroll_top);
 

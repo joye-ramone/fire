@@ -247,7 +247,7 @@ void scan_tool_folder(const FolderRule& rule,
             continue;
         }
 
-        std::wstring title = p.stem().wstring();
+        std::wstring title = p.filename().wstring();
         if (title.empty()) continue;
 
         Item item;
@@ -546,28 +546,57 @@ std::wstring read_git_branch(const fs::path& repo_dir) {
 }
 
 void scan_repo_folders(std::vector<Item>& out, const AppConfig& config) {
-    for (const auto& parent : config.repo_folders) {
+    auto add_repo = [&](const fs::path& p, const std::wstring& root_path) {
+        std::wstring name = p.filename().wstring();
+        if (name.empty()) return;
+        std::wstring branch = read_git_branch(p);
+
+        Item item;
+        item.title = name;
+        item.target = p.wstring();
+        item.workdir = p.wstring();
+        item.subtitle = branch;
+        item.keywords = L"repo git project folder " + root_path;
+        if (!branch.empty()) item.keywords += L" " + branch;
+        item.kind = SourceKind::Repo;
+        if (!is_excluded(config, item)) out.push_back(std::move(item));
+    };
+
+    for (const auto& rule : config.repo_rules) {
         std::error_code ec;
-        fs::path root(parent);
+        fs::path root(rule.path);
         if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) continue;
-        for (auto it = fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
-             !ec && it != fs::directory_iterator(); it.increment(ec)) {
+
+        // If the configured root itself is a git repo, add it directly
+        if (fs::exists(root / L".git", ec)) {
+            add_repo(root, rule.path);
+            if (rule.max_depth <= 0) continue;
+        }
+        if (rule.max_depth <= 0) continue;
+
+        auto opts = fs::directory_options::skip_permission_denied;
+        for (auto it = fs::recursive_directory_iterator(root, opts, ec);
+             !ec && it != fs::recursive_directory_iterator();
+             it.increment(ec)) {
             if (!it->is_directory(ec)) continue;
+
             fs::path p = it->path();
             std::wstring name = p.filename().wstring();
-            if (name.empty() || name[0] == L'.') continue;
+            if (name.empty() || name[0] == L'.') {
+                it.disable_recursion_pending();
+                continue;
+            }
 
-            std::wstring branch = read_git_branch(p);
+            if (fs::exists(p / L".git", ec)) {
+                add_repo(p, rule.path);
+                it.disable_recursion_pending(); // stop descending once a git repo is found
+                continue;
+            }
 
-            Item item;
-            item.title = name;
-            item.target = p.wstring();
-            item.workdir = p.wstring();
-            item.subtitle = branch; // git branch name (empty if not a git repo)
-            item.keywords = L"repo git project folder " + parent;
-            if (!branch.empty()) item.keywords += L" " + branch;
-            item.kind = SourceKind::Repo;
-            if (!is_excluded(config, item)) out.push_back(std::move(item));
+            // Don't recurse past max_depth (depth 0 = direct children of root)
+            if (it.depth() + 1 >= rule.max_depth) {
+                it.disable_recursion_pending();
+            }
         }
     }
 }

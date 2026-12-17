@@ -166,7 +166,7 @@ std::vector<Item> enumerate_processes(const AppConfig& config) {
     out.reserve(rows.size());
     for (const auto& r : rows) {
         Item item;
-        item.title = r.name + L"  [" + std::to_wstring(r.mem_mb) + L" MB В· PID " + std::to_wstring(r.pid) + L"]";
+        item.title = r.name + L"  [" + std::to_wstring(r.mem_mb) + L" MB \u00B7 PID " + std::to_wstring(r.pid) + L"]";
         item.target = L"Kill PID " + std::to_wstring(r.pid) + L" (" + r.name + L")";
         item.workdir = r.exe_path;
         item.subtitle = r.exe_path.empty() ? item.target : r.exe_path;

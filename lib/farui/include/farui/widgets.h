@@ -58,7 +58,8 @@ std::vector<Rect> draw_tab_bar(Canvas& cv, const Rect& area,
 void draw_list_view(Canvas& cv, const Rect& area,
                     const std::vector<ListRow>& visible_rows,
                     int selected_in_view, int hovered_in_view,
-                    float row_h, std::wstring_view empty_message);
+                    float row_h, std::wstring_view empty_message,
+                    float detail_col = 260.0f);
 
 void draw_table_view(Canvas& cv, const Rect& area,
                      const std::vector<TableColumn>& columns,

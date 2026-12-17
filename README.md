@@ -15,7 +15,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 ### Everything File & Folder Search (`F9` · `Ctrl+F` Filters · `Ctrl+O` Open Everything)
 ![Fire Everything Tab](docs/fire-everything.png)
 
-### Quick Actions (`Ctrl+K` or right-click)
+### Quick Actions (`Shift+Enter` or right-click)
 ![Fire Quick Actions](docs/fire-actions.png)
 
 ## Architecture
@@ -41,7 +41,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 Plus:
 - **3-Panel Far Cockpit:** Left `HOTKEYS` cheat sheet (`Ctrl+H`) · Center `FIRE` with unified 2-line + 32×32 async icon status bar, context-aware bottom hints, and inline `\...\` compact paths · Right `SYSINFO` panel (`Ctrl+I` — `Host`, `User`, live `CPU`/`RAM`/`Commit` bars, `Procs`, `Disk` free, `Display`, `Uptime`, `Clock`, `Audio`/`Mic`, `Layout`, `Fire` RAM, `Battery`, `Timer`; 0% CPU when hidden).
 - **Interactive Settings Dialog (`F12` / `Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, live TrueType monospace **Main Font & Size** picker, and 2-column checkboxes (`Sources` on the left, `UI & Behavior` — `Left Hotkeys Panel`, `Right SysInfo Panel`, `Selected Item Icon`, `Always On Top`, `Quick Tab Prefixes` — on the right) saved in a single batch write to `fire.ini`.
-- **Navigation Stack:** Drilling into `<Menu>` submenus or `Ctrl+K` Quick Actions and pressing `Esc` / `Backspace` restores your exact previous tab, query, selected row, and scroll offset.
+- **Navigation Stack:** Drilling into `<Menu>` submenus or `Shift+Enter` Quick Actions and pressing `Esc` / `Backspace` restores your exact previous tab, query, selected row, and scroll offset.
 - **Window Tiling (`Window Tiling »` / `tile:`):** Acts on the previously active window — *Left/Right/Top/Bottom Half*, *Center 75%*, *Maximize/Restore*, *Next Monitor*, *Toggle Always On Top*.
 - **Confirmation Dialogs:** Far-style `Yes / No` modal before destructive actions (*Restart*, *Shut Down*, *Sign Out*, *Empty Recycle Bin*, *Kill Process*).
 - **Live Path Browser (`Alt+\`):** Starts at your `[paths]` favorite start folders (from `fire.ini`) above local drives, and browses directories live (`Enter` drills into folders, `Tab` completes, `Ctrl+Enter` opens Windows Terminal there).
@@ -49,8 +49,8 @@ Plus:
 - **Windows Services Control (`svc:` / `Windows Services »`):** Async service list (`[Running]` / `[Stopped]`) with confirmation dialog to start/stop services via elevated `sc.exe`.
 - **Clipboard Transforms (`tf:`):** Instant transforms on current clipboard text — **JSON Pretty-Print / Minify**, **Base64 Encode / Decode**, **URL Encode / Decode**, **UPPER / lower**, **Strip Newlines**, and **SHA-256 Hash** (`Enter` copies, `Ctrl+Enter` pastes directly).
 - **Quick Calculator, Unit Converter, Notes & Timer:** Inline math/unit conversions (`23*47`, `0xff + 0b10110`, `100 km to mi`, `4096 mb to gb`, `72 f to c`, 10-digit Unix timestamps) · `fire:note <note>` → `fire_notes.md` · `fire:timer <sec|min|hr> [label]`.
-- **Quick Actions (`Ctrl+K` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, **Copy File/Folder to Clipboard** & **Paste File(s) Here** (`CF_HDROP`), open containing folder, **Open in Editor** / **Open in File Manager**, plus **Run in Fire Console** (built-in Far-styled live non-interactive output viewer with `Ctrl+C` process-tree stop, `F5`/`R` re-run, and `Ctrl+C` copy all).
-- **Git-Aware `[repos]` (`repo:`):** Instant `[branch]` badge read directly from `.git/HEAD` (<0.1 ms, zero `git.exe` spawning), plus `Ctrl+K` actions for **Open in Terminal**, **Open Remote in Browser** (auto-converts SSH `git@` URLs), **Git Status**, **Git Pull**, and **Git Log** streamed in Fire Console.
+- **Quick Actions (`Shift+Enter` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, **Copy File/Folder to Clipboard** & **Paste File(s) Here** (`CF_HDROP`), open containing folder, **Open in Editor** / **Open in File Manager**, plus **Run in Fire Console** (built-in Far-styled live non-interactive output viewer with `Ctrl+C` process-tree stop, `F5`/`R` re-run, and `Ctrl+C` copy all).
+- **Git-Aware `[repos]` (`repo:`):** Instant `[branch]` badge read directly from `.git/HEAD` (<0.1 ms, zero `git.exe` spawning), plus `Shift+Enter` actions for **Open in Terminal**, **Open Remote in Browser** (auto-converts SSH `git@` URLs), **Git Status**, **Git Pull**, and **Git Log** streamed in Fire Console.
 
 ## Interaction Model (3 Layers)
 
@@ -70,10 +70,8 @@ All features in Fire map cleanly to one of three orthogonal layers:
 - `Alt + Space` — Toggle Fire (configurable via `F12` Settings Dialog or `fire.ini`)
 - `F1`–`F10` / `Left` / `Right` — Switch tabs (`F10` = `0All`, `F1` = `1Recent`)
 - `Tab` — Autocomplete selected item into search input (paths, `{1}` commands, titles)
-- `Alt + 1..9` — Instant launch of visible row 1–9
-- `Alt + <letter>` — Instant mnemonic launch for custom commands
-- `Enter` / `Ctrl + Enter` — Run / Run as Administrator (or Direct Paste on Clip/Snippet/Transform; Terminal on Repo/Path)
-- `Ctrl + K` (or right-click) — Quick Actions on selected item
+- `Alt + 1..0` / `Alt + A..Z` — Instant launch of visible rows (`1..9`, `0` = 10th, `a..z` = 11th+) or custom mnemonic commands
+- `Enter` / `Ctrl + Enter` / `Shift + Enter` — Run / Admin (or Paste / Terminal) / Quick Actions (or right-click)
 - `F12` / `Ctrl + ,` — Open Fire Settings Dialog · `Shift + F12` — Edit `fire.ini`
 - `Ctrl + F` / `Ctrl + O` *(on `9Everything` tab)* — Cycle Everything filter / Open Everything window with current query
 - `Ctrl + H` / `Ctrl + I` — Toggle left `HOTKEYS` / right `SYSINFO` panels

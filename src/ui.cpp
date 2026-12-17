@@ -405,11 +405,11 @@ void LauncherWindow::rebuild_cached_tabs() {
         cached_hotkeys_.push_back({ L"<red> <q>",  L"Tab prefix" });
     }
     cached_hotkeys_.push_back({ L"Tab",        L"Complete" });
-    cached_hotkeys_.push_back({ L"Alt+1..9",   L"Quick run" });
-    cached_hotkeys_.push_back({ L"Alt+A..Z",   L"Mnemonic" });
-    cached_hotkeys_.push_back({ L"Enter",      L"Run / Open" });
-    cached_hotkeys_.push_back({ L"Ctrl+Enter", L"Admin / Paste" });
-    cached_hotkeys_.push_back({ L"Ctrl+K",     L"Actions" });
+    cached_hotkeys_.push_back({ L"Alt+1..0",   L"Quick rows" });
+    cached_hotkeys_.push_back({ L"Alt+A..Z",   L"Row / Key" });
+    cached_hotkeys_.push_back({ L"Enter",       L"Run / Open" });
+    cached_hotkeys_.push_back({ L"Ctrl+Enter",  L"Admin / Paste" });
+    cached_hotkeys_.push_back({ L"Shift+Enter", L"Actions" });
     cached_hotkeys_.push_back({ L"F11",        L"Reload Index" });
     cached_hotkeys_.push_back({ L"F12",        L"Fire Settings" });
     cached_hotkeys_.push_back({ L"Shift+F12",  L"Edit fire.ini" });
@@ -902,11 +902,19 @@ farui::ViewModel LauncherWindow::build_view_model() const {
             const auto& m = matches_[scroll_top_ + i];
             const Item& it = *m.item;
             farui::ListRow row;
-            row.mnemonic = (it.hotkey != 0) ? it.hotkey : (i < 9 ? static_cast<wchar_t>(L'1' + i) : 0);
+            auto row_auto_mnemonic = [](int idx) -> wchar_t {
+                if (idx < 9) return static_cast<wchar_t>(L'1' + idx);
+                if (idx == 9) return L'0';
+                if (idx < 36) return static_cast<wchar_t>(L'a' + (idx - 10));
+                return 0;
+            };
+            row.mnemonic = (it.hotkey != 0) ? it.hotkey : row_auto_mnemonic(i);
             row.title = it.title;
             if (it.kind == SourceKind::Repo && !it.target.empty()) {
                 std::wstring cp = compact_middle_path(it.target, max_path_chars);
-                row.detail = it.subtitle.empty() ? cp : (L"[" + it.subtitle + L"]  " + cp);
+                row.detail = it.subtitle.empty() ? cp : (cp + L"  [" + it.subtitle + L"]");
+            } else if (it.kind == SourceKind::Tool && !it.workdir.empty()) {
+                row.detail = compact_middle_path(it.workdir, max_path_chars);
             } else if ((it.kind == SourceKind::Tool ||
                         (it.kind == SourceKind::File && !live_path)) && !it.target.empty() &&
                        it.title.find(it.target) == std::wstring::npos) {
@@ -924,6 +932,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     vm.total_items = static_cast<int>(matches_.size());
     vm.scroll_top = scroll_top_;
     vm.max_visible = config_.max_visible;
+    vm.detail_col = static_cast<float>(config_.detail_col);
 
     if (is_shell) {
         vm.empty_message = L"Type a shell command to run (e.g. ipconfig /all)...";
@@ -937,7 +946,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         vm.empty_message = L"Type to search Everything [" + std::wstring(kEverythingFilters[fi].label) +
                            L"]  (Ctrl+F: Filter   Ctrl+O: Open Everything)";
     } else if (scope_ == ScopeFilter::Recent && query_.empty()) {
-        vm.empty_message = L"No recent items yet вЂ” type to search All, or press F2..F10";
+        vm.empty_message = L"No recent items yet \u2014 type to search All, or press F2..F10";
     } else {
         vm.empty_message = L"No matching commands";
     }
@@ -953,8 +962,8 @@ farui::ViewModel LauncherWindow::build_view_model() const {
                        sel->kind == SourceKind::Transform) {
                 vm.status_text = sel->subtitle + L"   (Enter: Copy  Ctrl+Enter: Paste)";
             } else if (sel->kind == SourceKind::Repo) {
-                std::wstring br = sel->subtitle.empty() ? L"" : (L"[" + sel->subtitle + L"]  ");
-                vm.status_text = br + sel->target + L"   (Enter: Explorer  Ctrl+Enter: Terminal  Ctrl+K: Git)";
+                std::wstring br = sel->subtitle.empty() ? L"" : (L"  [" + sel->subtitle + L"]");
+                vm.status_text = sel->target + br + L"   (Enter: Explorer  Ctrl+Enter: Terminal  Shift+Enter: Git)";
             } else if (sel->kind == SourceKind::Proc || sel->kind == SourceKind::Port) {
                 vm.status_text = sel->workdir.empty() ? sel->target : sel->workdir;
             } else if (sel->kind == SourceKind::Service || sel->kind == SourceKind::Fire) {
@@ -975,9 +984,9 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     } else if (is_path) {
         vm.hints_text = L" Enter:Open/Browse  Ctrl+Enter:Terminal  Tab:Complete  Esc:Clear ";
     } else if (active_menu_idx_ >= 0) {
-        vm.hints_text = L" Enter:Run  Ctrl+Enter:Admin  Ctrl+K:Actions  Esc/Bksp:Back ";
+        vm.hints_text = L" Enter:Run  Ctrl+Enter:Admin  Shift+Enter:Actions  Esc/Bksp:Back ";
     } else if (scope_ == ScopeFilter::Files) {
-        vm.hints_text = L" Enter:Open  Ctrl+F:Filter  Ctrl+O:Open Everything  Ctrl+K:Actions  Esc:Close ";
+        vm.hints_text = L" Enter:Open  Ctrl+F:Filter  Ctrl+O:Open Everything  Shift+Enter:Actions  Esc:Close ";
     } else if (scope_ == ScopeFilter::Procs || scope_ == ScopeFilter::Ports) {
         vm.hints_text = L" Enter:Kill Process  F11:Refresh  Esc:Back ";
     } else if (scope_ == ScopeFilter::Services) {
@@ -987,12 +996,12 @@ farui::ViewModel LauncherWindow::build_view_model() const {
     } else if (scope_ == ScopeFilter::Windows) {
         vm.hints_text = L" Enter:Switch Window  Esc:Close ";
     } else if (scope_ == ScopeFilter::Tools) {
-        vm.hints_text = L" Enter:Run/Open  Ctrl+Enter:Admin/Terminal  Ctrl+K:Actions  Esc:Close ";
+        vm.hints_text = L" Enter:Run/Open  Ctrl+Enter:Admin/Terminal  Shift+Enter:Actions  Esc:Close ";
     } else if (scope_ == ScopeFilter::Settings || scope_ == ScopeFilter::System ||
                scope_ == ScopeFilter::Audio || scope_ == ScopeFilter::Tile) {
         vm.hints_text = L" Enter:Open/Apply  Esc:Back ";
     } else {
-        vm.hints_text = L" Enter:Run  Ctrl+Enter:Admin  Ctrl+K:Actions  F12:Settings  Esc:Close ";
+        vm.hints_text = L" Enter:Run  Ctrl+Enter:Admin  Shift+Enter:Actions  F12:Settings  Esc:Close ";
     }
 
     vm.show_hotkeys = config_.show_hotkeys;
@@ -1187,13 +1196,13 @@ void LauncherWindow::rebuild_matches() {
             pending_timer_sec_ = secs;
             pending_timer_label_ = lbl.empty() ? L"Timer" : lbl;
             timer_item_.title = L"Start Timer: " + dur_tok + L" (" + pending_timer_label_ + L")";
-            timer_item_.subtitle = L"Starts " + dur_tok + L" countdown (" + pending_timer_label_ + L") вЂ” alerts when done";
+            timer_item_.subtitle = L"Starts " + dur_tok + L" countdown (" + pending_timer_label_ + L") \u2014 alerts when done";
             timer_item_.target = L"fire:start_timer";
         } else {
             timer_item_.title = L"Fire: Countdown Timer <sec|min|hr> [label]";
             timer_item_.subtitle = dur_tok.empty()
                 ? L"fire:timer <sec|min|hr> [label]   (e.g. 30s, 5m, 1h tea)"
-                : (L"Invalid duration \"" + dur_tok + L"\" вЂ” use e.g. 30s, 5m, 1h");
+                : (L"Invalid duration \"" + dur_tok + L"\" \u2014 use e.g. 30s, 5m, 1h");
             timer_item_.target = L"fire:prompt_timer";
         }
         timer_item_.kind = SourceKind::Fire;
@@ -1630,8 +1639,9 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
         return;
     }
 
-    if (alt && vk >= '1' && vk <= '9') {
-        int idx = scroll_top_ + static_cast<int>(vk - '1');
+    if (alt && ((vk >= '1' && vk <= '9') || vk == '0')) {
+        int slot = (vk == '0') ? 9 : static_cast<int>(vk - '1');
+        int idx = scroll_top_ + slot;
         if (idx >= 0 && idx < static_cast<int>(matches_.size())) {
             selected_ = idx;
             run_selected(ctrl);
@@ -1641,6 +1651,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
 
     if (alt && vk >= 'A' && vk <= 'Z') {
         wchar_t target_hk = static_cast<wchar_t>(towlower(static_cast<wchar_t>(vk)));
+        // 1. Explicit custom mnemonic in visible matches
         for (size_t i = 0; i < matches_.size(); ++i) {
             if (matches_[i].item && matches_[i].item->hotkey == target_hk) {
                 selected_ = static_cast<int>(i);
@@ -1648,6 +1659,17 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                 return;
             }
         }
+        // 2. Dynamic row mnemonic after digits 1..9, 0 (rows 11..36 -> Alt+A..Z)
+        int dyn_slot = 10 + static_cast<int>(target_hk - L'a');
+        int dyn_idx = scroll_top_ + dyn_slot;
+        if (dyn_slot < config_.max_visible &&
+            dyn_idx >= 0 && dyn_idx < static_cast<int>(matches_.size()) &&
+            matches_[dyn_idx].item && matches_[dyn_idx].item->hotkey == 0) {
+            selected_ = dyn_idx;
+            run_selected(ctrl);
+            return;
+        }
+        // 3. Explicit custom mnemonic in active submenu or static index
         auto try_run_list = [&](const std::vector<Item>& list) -> bool {
             for (const auto& item : list) {
                 if (item.hotkey == target_hk) {
@@ -1693,7 +1715,12 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
             return;
 
         case VK_RETURN:
-            run_selected(ctrl);
+            if (((GetKeyState(VK_SHIFT) & 0x8000) != 0) && !ctrl) {
+                if (action_mode_) close_quick_actions();
+                else open_quick_actions();
+            } else {
+                run_selected(ctrl);
+            }
             return;
 
         case VK_DOWN:
@@ -1893,9 +1920,6 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                     KillTimer(hwnd(), kTimerSysInfo);
                 }
                 sync_view();
-            } else if (ctrl && vk == 'K') {
-                if (action_mode_) close_quick_actions();
-                else open_quick_actions();
             } else if (ctrl && vk == 'N') {
                 on_keydown(VK_DOWN, false, is_repeat);
             } else if (ctrl && vk == 'P') {

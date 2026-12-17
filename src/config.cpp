@@ -241,7 +241,26 @@ AppConfig load_config(const std::wstring& path) {
         }
 
         if (section == L"repos") {
-            cfg.repo_folders.push_back(t);
+            // Supports: C:\repos   OR   C:\repos | depth=2
+            RepoRule rule;
+            std::wstringstream rs(t);
+            std::wstring seg;
+            int part_idx = 0;
+            while (std::getline(rs, seg, L'|')) {
+                seg = trim(seg);
+                if (part_idx == 0) {
+                    rule.path = seg;
+                } else if (!seg.empty()) {
+                    std::wstring lseg = to_lower(seg);
+                    if (lseg.rfind(L"depth=", 0) == 0) {
+                        try { rule.max_depth = std::clamp(std::stoi(lseg.substr(6)), 0, 8); } catch (...) {}
+                    }
+                }
+                ++part_idx;
+            }
+            if (!rule.path.empty()) {
+                cfg.repo_rules.push_back(std::move(rule));
+            }
             continue;
         }
 
@@ -282,6 +301,8 @@ AppConfig load_config(const std::wstring& path) {
                 try { cfg.width = std::clamp(std::stoi(val), 420, 1600); } catch (...) {}
             } else if (lk == L"max_visible") {
                 try { cfg.max_visible = std::clamp(std::stoi(val), 5, 30); } catch (...) {}
+            } else if (lk == L"detail_col") {
+                try { cfg.detail_col = std::clamp(std::stoi(val), 100, 600); } catch (...) {}
             } else if (lk == L"hotkey") {
                 parse_hotkey(val, cfg.hotkey_mods, cfg.hotkey_vk);
             } else if (lk == L"editor") {

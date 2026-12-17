@@ -26,6 +26,7 @@ struct ViewModel {
     int                      total_items = 0;
     int                      scroll_top = 0;
     int                      max_visible = 14;
+    float                    detail_col = 260.0f; // default X offset for aligned middle detail column
     std::wstring             empty_message = L"No matching items";
     std::wstring             status_text;   // bottom status bar detail line
     std::wstring             hints_text;    // centered bottom border cutout
