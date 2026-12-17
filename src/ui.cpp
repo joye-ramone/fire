@@ -1,4 +1,4 @@
-#include "ui.h"
+﻿#include "ui.h"
 #include "calc.h"
 #include "config.h"
 #include "fuzzy.h"
@@ -31,7 +31,6 @@ constexpr UINT    kMsgIconsPrewarmed = WM_APP + 16;
 constexpr UINT    kMsgPortsReady     = WM_APP + 17;
 constexpr UINT    kMsgServicesReady  = WM_APP + 18;
 constexpr UINT    kTimerEverything   = 101;
-constexpr UINT    kTimerCountdown    = 102;
 constexpr UINT    kTimerPathBrowse   = 103;
 constexpr UINT    kTimerSysInfo      = 104;
 constexpr UINT    kTimerIconDebounce = 105;
@@ -172,108 +171,6 @@ std::wstring icon_key_for_item(const Item& it) {
     return it.target;
 }
 
-std::wstring read_git_origin_url(const std::filesystem::path& repo_dir) {
-    std::error_code ec;
-    std::filesystem::path cfg_path = repo_dir / L".git" / L"config";
-    if (!std::filesystem::is_regular_file(cfg_path, ec)) return {};
-
-    std::ifstream f(cfg_path, std::ios::binary);
-    if (!f.is_open()) return {};
-
-    std::string line;
-    bool in_origin = false;
-    while (std::getline(f, line)) {
-        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ' || line.back() == '\t')) {
-            line.pop_back();
-        }
-        size_t s = 0;
-        while (s < line.size() && (line[s] == ' ' || line[s] == '\t')) ++s;
-        if (s >= line.size() || line[s] == '#' || line[s] == ';') continue;
-        std::string t = line.substr(s);
-
-        if (t.front() == '[') {
-            in_origin = (t.find("remote \"origin\"") != std::string::npos);
-            continue;
-        }
-        if (in_origin) {
-            size_t eq = t.find('=');
-            if (eq != std::string::npos) {
-                std::string k = t.substr(0, eq);
-                while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.pop_back();
-                if (k == "url") {
-                    std::string u = t.substr(eq + 1);
-                    size_t us = 0;
-                    while (us < u.size() && (u[us] == ' ' || u[us] == '\t')) ++us;
-                    u = u.substr(us);
-                    // Convert SSH URLs to browser HTTPS URLs
-                    if (u.rfind("git@", 0) == 0) {
-                        size_t colon = u.find(':');
-                        if (colon != std::string::npos) {
-                            u = "https://" + u.substr(4, colon - 4) + "/" + u.substr(colon + 1);
-                        }
-                    } else if (u.rfind("ssh://git@", 0) == 0) {
-                        u = "https://" + u.substr(10);
-                    }
-                    if (u.size() > 4 && u.compare(u.size() - 4, 4, ".git") == 0) {
-                        u.erase(u.size() - 4);
-                    }
-                    if (u.rfind("http://", 0) == 0 || u.rfind("https://", 0) == 0) {
-                        return utf8_to_wide(u);
-                    }
-                }
-            }
-        }
-    }
-    return {};
-}
-
-bool copy_path_to_clipboard_hdrop(HWND owner, const std::wstring& path) {
-    if (path.empty()) return false;
-    size_t bytes = sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t);
-    HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
-    if (!hmem) return false;
-    auto* df = static_cast<DROPFILES*>(GlobalLock(hmem));
-    if (!df) { GlobalFree(hmem); return false; }
-    df->pFiles = sizeof(DROPFILES);
-    df->fWide = TRUE;
-    auto* dst = reinterpret_cast<wchar_t*>(reinterpret_cast<BYTE*>(df) + sizeof(DROPFILES));
-    memcpy(dst, path.c_str(), path.size() * sizeof(wchar_t));
-    dst[path.size()] = L'\0';
-    dst[path.size() + 1] = L'\0';
-    GlobalUnlock(hmem);
-
-    if (!OpenClipboard(owner)) { GlobalFree(hmem); return false; }
-    EmptyClipboard();
-    if (!SetClipboardData(CF_HDROP, hmem)) {
-        CloseClipboard();
-        GlobalFree(hmem);
-        return false;
-    }
-    CloseClipboard();
-    return true;
-}
-
-std::vector<std::wstring> get_clipboard_hdrop_paths(HWND owner) {
-    std::vector<std::wstring> out;
-    if (!IsClipboardFormatAvailable(CF_HDROP)) return out;
-    if (!OpenClipboard(owner)) return out;
-    HDROP hdrop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
-    if (hdrop) {
-        UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
-        out.reserve(count);
-        for (UINT i = 0; i < count; ++i) {
-            UINT len = DragQueryFileW(hdrop, i, nullptr, 0);
-            if (len > 0) {
-                std::wstring p(len, L'\0');
-                DragQueryFileW(hdrop, i, p.data(), len + 1);
-                out.push_back(std::move(p));
-            }
-        }
-    }
-    CloseClipboard();
-    return out;
-}
-
 // Compacts a long Windows path in the middle using "\...\" while preserving
 // the drive/leading folder and trailing parent/filename segments.
 std::wstring compact_middle_path(const std::wstring& path, size_t max_chars) {
@@ -381,6 +278,8 @@ int64_t now_epoch_sec() {
     return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
 }
 
+} // namespace
+
 farui::Theme to_farui_theme(const AppConfig& cfg) {
     farui::Theme t;
     t.font_name   = cfg.font_name;
@@ -399,8 +298,6 @@ farui::Theme to_farui_theme(const AppConfig& cfg) {
     t.hint_fg     = cfg.theme.hint_fg;
     return t;
 }
-
-} // namespace
 
 LauncherWindow::~LauncherWindow() {
     alive_->store(false);
@@ -451,7 +348,10 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
         if (delta < 0) on_keydown(VK_DOWN, false, true);
         else if (delta > 0) on_keydown(VK_UP, false, true);
     };
-    cb.on_focus_lost = [this]() { hide_popup(); };
+    cb.on_focus_lost = [this]() {
+        if (console_keep_fire_open_) return;
+        hide_popup();
+    };
     cb.on_close = [this]() { hide_popup(); };
     cb.on_modal_click = [this](bool ok) {
         if (!confirm_dialog_.open) return;
@@ -1037,7 +937,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         vm.empty_message = L"Type to search Everything [" + std::wstring(kEverythingFilters[fi].label) +
                            L"]  (Ctrl+F: Filter   Ctrl+O: Open Everything)";
     } else if (scope_ == ScopeFilter::Recent && query_.empty()) {
-        vm.empty_message = L"No recent items yet — type to search All, or press F2..F10";
+        vm.empty_message = L"No recent items yet вЂ” type to search All, or press F2..F10";
     } else {
         vm.empty_message = L"No matching commands";
     }
@@ -1134,7 +1034,7 @@ void LauncherWindow::rebuild_matches() {
     ScopeFilter effective_scope = scope_;
     std::wstring q = query_;
 
-    // Unique Mode 3: Live filesystem path browser (Alt+\) — non-blocking background scan
+    // Unique Mode 3: Live filesystem path browser (Alt+\) вЂ” non-blocking background scan
     if (active_mode_ == ActiveMode::Path) {
         if (is_live_path_query(q)) {
             if (q != last_path_query_) {
@@ -1287,13 +1187,13 @@ void LauncherWindow::rebuild_matches() {
             pending_timer_sec_ = secs;
             pending_timer_label_ = lbl.empty() ? L"Timer" : lbl;
             timer_item_.title = L"Start Timer: " + dur_tok + L" (" + pending_timer_label_ + L")";
-            timer_item_.subtitle = L"Starts " + dur_tok + L" countdown (" + pending_timer_label_ + L") — alerts when done";
+            timer_item_.subtitle = L"Starts " + dur_tok + L" countdown (" + pending_timer_label_ + L") вЂ” alerts when done";
             timer_item_.target = L"fire:start_timer";
         } else {
             timer_item_.title = L"Fire: Countdown Timer <sec|min|hr> [label]";
             timer_item_.subtitle = dur_tok.empty()
                 ? L"fire:timer <sec|min|hr> [label]   (e.g. 30s, 5m, 1h tea)"
-                : (L"Invalid duration \"" + dur_tok + L"\" — use e.g. 30s, 5m, 1h");
+                : (L"Invalid duration \"" + dur_tok + L"\" вЂ” use e.g. 30s, 5m, 1h");
             timer_item_.target = L"fire:prompt_timer";
         }
         timer_item_.kind = SourceKind::Fire;
@@ -1672,521 +1572,6 @@ void LauncherWindow::record_calc_history(const std::wstring& expr, const std::ws
     save_mode_history(get_modes_history_path(), mode_history_);
 }
 
-void LauncherWindow::open_quick_actions() {
-    if (action_mode_ || matches_.empty() || selected_ < 0 || selected_ >= static_cast<int>(matches_.size())) {
-        return;
-    }
-    const Item* sel = matches_[selected_].item;
-    if (!sel) return;
-
-    action_target_ = *sel;
-    action_items_.clear();
-
-    auto add_act = [&](const std::wstring& title, const std::wstring& id, const std::wstring& sub) {
-        Item a;
-        a.title = title;
-        a.target = id;
-        a.subtitle = sub;
-        a.kind = SourceKind::Custom;
-        action_items_.push_back(std::move(a));
-    };
-
-    add_act(L"Exclude this item", L"act:exclude", L"Add '" + action_target_.title + L"' to [exclude] in fire.ini");
-
-    std::error_code ec;
-    std::filesystem::path p(action_target_.target);
-    bool is_fs_path = !action_target_.target.empty() && std::filesystem::exists(p, ec);
-    if (is_fs_path && p.has_filename()) {
-        std::wstring fname = p.filename().wstring();
-        add_act(L"Exclude filename (*\\" + fname + L")", L"act:exclude_file",
-                L"Add '*\\" + fname + L"' to [exclude] in fire.ini");
-    }
-
-    add_act(L"Demote rating (-50)", L"act:demote", L"Add '" + action_target_.title + L" = -50' to [ratings]");
-    add_act(L"Boost rating (+50)",  L"act:boost",  L"Add '" + action_target_.title + L" = +50' to [ratings]");
-    add_act(L"Run as Administrator", L"act:admin", action_target_.target);
-    add_act(L"Copy Target / Path",   L"act:copy",  action_target_.target);
-    if (is_fs_path) {
-        bool is_dir = std::filesystem::is_directory(p, ec);
-        if (action_target_.kind == SourceKind::Repo && is_dir) {
-            add_act(L"Open in Terminal", L"act:repo_terminal", L"wt.exe -d \"" + action_target_.target + L"\"");
-            std::wstring origin = read_git_origin_url(p);
-            if (!origin.empty()) {
-                add_act(L"Open Remote in Browser", L"act:repo_remote", origin);
-            }
-            if (!action_target_.subtitle.empty() || std::filesystem::exists(p / L".git", ec)) {
-                add_act(L"Git Status",         L"act:git_status", L"git status in " + action_target_.target);
-                add_act(L"Git Pull",           L"act:git_pull",   L"git pull in " + action_target_.target);
-                add_act(L"Git Log (last 20)",  L"act:git_log",    L"git log --oneline -20 in " + action_target_.target);
-            }
-        }
-        add_act(is_dir ? L"Copy Folder to Clipboard" : L"Copy File to Clipboard",
-                L"act:copy_file",
-                L"Copy to Windows clipboard (paste in Explorer / Far / Fire)");
-        if (is_dir) {
-            auto cb_files = get_clipboard_hdrop_paths(hwnd());
-            if (!cb_files.empty()) {
-                std::wstring lbl;
-                if (cb_files.size() == 1) {
-                    lbl = L"Paste File Here (" + std::filesystem::path(cb_files[0]).filename().wstring() + L")";
-                } else {
-                    lbl = L"Paste " + std::to_wstring(cb_files.size()) + L" Files Here";
-                }
-                add_act(lbl, L"act:paste_files", L"Copy from clipboard into " + action_target_.target);
-            }
-        }
-        if (!config_.editor.empty()) {
-            add_act(L"Open in Editor (" + config_.editor + L")", L"act:open_editor", action_target_.target);
-        }
-        if (!config_.file_manager.empty()) {
-            add_act(L"Open in File Manager (" + config_.file_manager + L")", L"act:open_fm", action_target_.target);
-        }
-        add_act(L"Open Containing Folder", L"act:open_folder", p.parent_path().wstring());
-    }
-
-    saved_query_ = query_;
-    saved_selected_ = selected_;
-    saved_scroll_top_ = scroll_top_;
-    query_.clear();
-    action_mode_ = true;
-    selected_ = 0;
-    scroll_top_ = 0;
-    rebuild_matches();
-    sync_view();
-}
-
-void LauncherWindow::close_quick_actions() {
-    if (!action_mode_) return;
-    action_mode_ = false;
-    action_items_.clear();
-    query_ = saved_query_;
-    saved_query_.clear();
-    rebuild_matches();
-    if (matches_.empty()) {
-        selected_ = 0;
-        scroll_top_ = 0;
-    } else {
-        selected_ = std::clamp(saved_selected_, 0, static_cast<int>(matches_.size()) - 1);
-        int max_scroll = std::max(0, static_cast<int>(matches_.size()) - config_.max_visible);
-        scroll_top_ = std::clamp(saved_scroll_top_, 0, max_scroll);
-        if (selected_ < scroll_top_) scroll_top_ = selected_;
-        if (selected_ >= scroll_top_ + config_.max_visible) {
-            scroll_top_ = selected_ - config_.max_visible + 1;
-        }
-    }
-    sync_view();
-}
-
-void LauncherWindow::pop_nav_state() {
-    if (nav_stack_.empty()) return;
-    NavState prev = std::move(nav_stack_.back());
-    nav_stack_.pop_back();
-    scope_ = prev.scope;
-    active_menu_idx_ = prev.active_menu_idx;
-    query_ = std::move(prev.query);
-    if (scope_ == ScopeFilter::Audio) audio_items_ = enumerate_audio_outputs();
-    rebuild_matches();
-    if (matches_.empty()) {
-        selected_ = 0;
-        scroll_top_ = 0;
-    } else {
-        selected_ = std::clamp(prev.selected, 0, static_cast<int>(matches_.size()) - 1);
-        int max_scroll = std::max(0, static_cast<int>(matches_.size()) - config_.max_visible);
-        scroll_top_ = std::clamp(prev.scroll_top, 0, max_scroll);
-        if (selected_ < scroll_top_) scroll_top_ = selected_;
-        if (selected_ >= scroll_top_ + config_.max_visible) {
-            scroll_top_ = selected_ - config_.max_visible + 1;
-        }
-    }
-    trigger_everything_if_needed();
-    sync_view();
-}
-
-void LauncherWindow::execute_quick_action(const Item& act_item) {
-    if (act_item.target == L"act:exclude") {
-        append_ini_entry(config_path_, L"exclude", action_target_.title);
-        close_quick_actions();
-        reload_all();
-    } else if (act_item.target == L"act:exclude_file") {
-        std::filesystem::path p(action_target_.target);
-        if (p.has_filename()) append_ini_entry(config_path_, L"exclude", L"*\\" + p.filename().wstring());
-        close_quick_actions();
-        reload_all();
-    } else if (act_item.target == L"act:demote") {
-        append_ini_entry(config_path_, L"ratings", action_target_.title + L" = -50");
-        close_quick_actions();
-        reload_all();
-    } else if (act_item.target == L"act:boost") {
-        append_ini_entry(config_path_, L"ratings", action_target_.title + L" = +50");
-        close_quick_actions();
-        reload_all();
-    } else if (act_item.target == L"act:admin") {
-        Item target = action_target_;
-        close_quick_actions();
-        hide_popup();
-        int vstep = config_.volume_step;
-        std::thread([t = std::move(target), vstep]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            execute_item(t, true, vstep);
-            CoUninitialize();
-        }).detach();
-    } else if (act_item.target == L"act:copy") {
-        Item copy_it;
-        copy_it.kind = SourceKind::Calc;
-        copy_it.target = action_target_.target;
-        close_quick_actions();
-        execute_item(copy_it, false, config_.volume_step);
-        hide_popup();
-    } else if (act_item.target == L"act:copy_file") {
-        std::wstring target = action_target_.target;
-        close_quick_actions();
-        copy_path_to_clipboard_hdrop(hwnd(), target);
-        hide_popup();
-    } else if (act_item.target == L"act:paste_files") {
-        std::wstring dest_dir = action_target_.target;
-        auto sources = get_clipboard_hdrop_paths(hwnd());
-        close_quick_actions();
-        hide_popup();
-        if (!sources.empty() && !dest_dir.empty()) {
-            std::thread([srcs = std::move(sources), dst = std::move(dest_dir)]() {
-                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-                std::wstring from_buf;
-                for (const auto& s : srcs) {
-                    from_buf.append(s);
-                    from_buf.push_back(L'\0');
-                }
-                from_buf.push_back(L'\0');
-
-                std::wstring to_buf = dst;
-                to_buf.push_back(L'\0');
-                to_buf.push_back(L'\0');
-
-                SHFILEOPSTRUCTW op{};
-                op.wFunc = FO_COPY;
-                op.pFrom = from_buf.c_str();
-                op.pTo = to_buf.c_str();
-                op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
-                SHFileOperationW(&op);
-                CoUninitialize();
-            }).detach();
-        }
-    } else if (act_item.target == L"act:open_editor" && !config_.editor.empty()) {
-        std::wstring ed = config_.editor;
-        std::wstring arg = L"\"" + action_target_.target + L"\"";
-        close_quick_actions();
-        hide_popup();
-        std::thread([ed = std::move(ed), arg = std::move(arg)]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            ShellExecuteW(nullptr, L"open", ed.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
-            CoUninitialize();
-        }).detach();
-    } else if (act_item.target == L"act:open_fm" && !config_.file_manager.empty()) {
-        std::wstring fm = config_.file_manager;
-        std::error_code ec;
-        std::filesystem::path tp(action_target_.target);
-        std::wstring dir = std::filesystem::is_directory(tp, ec) ? tp.wstring() : tp.parent_path().wstring();
-        std::wstring arg = L"\"" + dir + L"\"";
-        close_quick_actions();
-        hide_popup();
-        std::thread([fm = std::move(fm), arg = std::move(arg)]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            ShellExecuteW(nullptr, L"open", fm.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
-            CoUninitialize();
-        }).detach();
-    } else if (act_item.target == L"act:repo_terminal") {
-        std::wstring dir = action_target_.target;
-        close_quick_actions();
-        hide_popup();
-        std::thread([dir = std::move(dir)]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            std::wstring args = L"-d \"" + dir + L"\"";
-            ShellExecuteW(nullptr, L"open", L"wt.exe", args.c_str(), dir.c_str(), SW_SHOWNORMAL);
-            CoUninitialize();
-        }).detach();
-    } else if (act_item.target == L"act:repo_remote") {
-        std::wstring url = act_item.subtitle;
-        close_quick_actions();
-        hide_popup();
-        std::thread([url = std::move(url)]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            CoUninitialize();
-        }).detach();
-    } else if (act_item.target == L"act:git_status" || act_item.target == L"act:git_pull" ||
-               act_item.target == L"act:git_log") {
-        std::wstring dir = action_target_.target;
-        std::wstring git_cmd = (act_item.target == L"act:git_status") ? L"git status" :
-                               (act_item.target == L"act:git_pull")   ? L"git pull" :
-                                                                        L"git log --oneline -20";
-        close_quick_actions();
-        hide_popup();
-        std::thread([dir = std::move(dir), git_cmd = std::move(git_cmd)]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            std::wstring args = L"-d \"" + dir + L"\" cmd.exe /k " + git_cmd;
-            ShellExecuteW(nullptr, L"open", L"wt.exe", args.c_str(), dir.c_str(), SW_SHOWNORMAL);
-            CoUninitialize();
-        }).detach();
-    } else if (act_item.target == L"act:open_folder") {
-        std::wstring sel_args = L"/select,\"" + action_target_.target + L"\"";
-        close_quick_actions();
-        hide_popup();
-        std::thread([args = std::move(sel_args)]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
-            CoUninitialize();
-        }).detach();
-    }
-}
-
-void LauncherWindow::run_selected(bool ctrl_mod) {
-    if (matches_.empty() || selected_ < 0 || selected_ >= static_cast<int>(matches_.size())) return;
-    const Item* item = matches_[selected_].item;
-    if (!item || item->target.empty()) return;
-
-    if (action_mode_) {
-        execute_quick_action(*item);
-        return;
-    }
-
-    // Live path browser (Alt+\): Enter on a drive or folder drills into it; Ctrl+Enter opens Terminal there
-    if (active_mode_ == ActiveMode::Path) {
-        if (ctrl_mod) {
-            std::wstring dir = item->workdir.empty() ? item->target : item->workdir;
-            std::wstring wt_args = L"-d \"" + dir + L"\"";
-            ShellExecuteW(nullptr, L"open", L"wt.exe", wt_args.c_str(), dir.c_str(), SW_SHOWNORMAL);
-            hide_popup();
-            return;
-        }
-        bool is_dir_entry = item->is_folder ||
-                            (!item->title.empty() && item->title.back() == L'\\') ||
-                            (item->kind == SourceKind::Tool && item->keywords.find(L"drive") != std::wstring::npos);
-        if (is_dir_entry) {
-            query_ = item->target;
-            if (!query_.empty() && query_.back() != L'\\') query_.push_back(L'\\');
-            selected_ = 0;
-            scroll_top_ = 0;
-            rebuild_matches();
-            sync_view();
-            return;
-        }
-    }
-
-    // Quick Note, Timer, Settings Dialog, and Hidden Tetris actions
-    if (item->target == L"fire:prompt_timer") {
-        query_ = L"fire:timer ";
-        rebuild_matches();
-        sync_view();
-        return;
-    }
-    if (item->target == L"fire:prompt_note") {
-        query_ = L"fire:note ";
-        rebuild_matches();
-        sync_view();
-        return;
-    }
-    if (item->target == L"fire:settings_ui") {
-        open_settings_dialog();
-        return;
-    }
-    if (item->target == L"fire:tetris") {
-        open_tetris();
-        return;
-    }
-    if (item->target == L"fire:open_notes") {
-        std::wstring np = get_notes_path();
-        if (!std::filesystem::exists(np)) append_quick_note(L"Created Fire notes");
-        hide_popup();
-        ShellExecuteW(nullptr, L"open", np.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        return;
-    }
-    if (item->target.rfind(L"fire:note:", 0) == 0) {
-        append_quick_note(item->target.substr(10));
-        hide_popup();
-        return;
-    }
-    if (item->target == L"fire:start_timer" && pending_timer_sec_ > 0) {
-        timer_label_ = pending_timer_label_;
-        timer_end_sec_ = now_epoch_sec() + pending_timer_sec_;
-        SetTimer(hwnd(), kTimerCountdown, static_cast<UINT>(pending_timer_sec_) * 1000u, nullptr);
-        hide_popup();
-        return;
-    }
-
-    if (item->kind == SourceKind::Group) {
-        if (item->target.rfind(L"fire:scope:", 0) == 0) {
-            nav_stack_.push_back({ scope_, active_menu_idx_, query_, selected_, scroll_top_ });
-            std::wstring sname = item->target.substr(11);
-            active_menu_idx_ = -1;
-            if (sname == L"custom")        scope_ = ScopeFilter::Custom;
-            else if (sname == L"tools")    scope_ = ScopeFilter::Tools;
-            else if (sname == L"apps")     scope_ = ScopeFilter::Apps;
-            else if (sname == L"windows")  scope_ = ScopeFilter::Windows;
-            else if (sname == L"settings") scope_ = ScopeFilter::Settings;
-            else if (sname == L"system")   scope_ = ScopeFilter::System;
-            else if (sname == L"audio") {
-                scope_ = ScopeFilter::Audio;
-                audio_items_ = enumerate_audio_outputs();
-            }
-            else if (sname == L"tile")     scope_ = ScopeFilter::Tile;
-            else if (sname == L"clip")     scope_ = ScopeFilter::Clip;
-            else if (sname == L"procs") {
-                scope_ = ScopeFilter::Procs;
-                start_async_procs();
-            } else if (sname == L"ports") {
-                scope_ = ScopeFilter::Ports;
-                start_async_ports();
-            } else if (sname == L"services") {
-                scope_ = ScopeFilter::Services;
-                start_async_services();
-            } else if (sname == L"files") {
-                if (!everything_active()) { nav_stack_.pop_back(); return; }
-                scope_ = ScopeFilter::Files;
-            }
-            query_.clear();
-            selected_ = 0;
-            scroll_top_ = 0;
-            rebuild_matches();
-            sync_view();
-            return;
-        }
-        if (item->target.rfind(L"fire:menu:", 0) == 0) {
-            try {
-                int idx = std::stoi(item->target.substr(10));
-                if (idx >= 0 && idx < static_cast<int>(config_.custom_menus.size())) {
-                    nav_stack_.push_back({ scope_, active_menu_idx_, query_, selected_, scroll_top_ });
-                    active_menu_idx_ = idx;
-                    query_.clear();
-                    selected_ = 0;
-                    scroll_top_ = 0;
-                    rebuild_matches();
-                    sync_view();
-                }
-            } catch (...) {}
-            return;
-        }
-    }
-
-    // Window Tiling commands act on the previously focused window
-    if (item->target.rfind(L"tile:", 0) == 0) {
-        std::wstring mode = item->target;
-        hide_popup();
-        tile_window(prev_fg_hwnd_, mode);
-        return;
-    }
-
-    // Confirm destructive actions (Restart, Shut Down, Sign Out, Empty Recycle Bin, Kill Process/Port, Service)
-    bool needs_confirm = (item->kind == SourceKind::Proc) ||
-                         (item->kind == SourceKind::Port) ||
-                         (item->kind == SourceKind::Service) ||
-                         (item->target == L"sys:restart") ||
-                         (item->target == L"sys:shutdown") ||
-                         (item->target == L"sys:signout") ||
-                         (item->target == L"sys:emptybin");
-    if (needs_confirm) {
-        pending_confirm_item_ = *item;
-        pending_confirm_ctrl_ = ctrl_mod;
-        confirm_dialog_.open = true;
-        confirm_dialog_.title = L" CONFIRM ";
-        confirm_dialog_.message = (item->kind == SourceKind::Proc)
-            ? (L"Terminate " + item->target + L"?")
-            : (L"Run \"" + item->title + L"\"?");
-        confirm_dialog_.ok_label = L" Yes ";
-        confirm_dialog_.cancel_label = L" No ";
-        confirm_dialog_.focused_btn = 1; // default safely to No
-        sync_view();
-        return;
-    }
-
-    execute_confirmed_item(*item, ctrl_mod);
-}
-
-void LauncherWindow::execute_confirmed_item(const Item& item, bool ctrl_mod) {
-    if (item.kind == SourceKind::Shell && !item.target.empty()) {
-        record_shell_history(item.target);
-    } else if (item.kind == SourceKind::Calc && !item.target.empty()) {
-        std::wstring expr = (active_mode_ == ActiveMode::Calc && !query_.empty()) ? query_ : item.subtitle;
-        while (!expr.empty() && expr[0] == L' ') expr.erase(expr.begin());
-        if (!expr.empty()) record_calc_history(expr, item.target);
-    }
-
-    if (item.kind != SourceKind::Calc && item.kind != SourceKind::Window &&
-        item.kind != SourceKind::Clip && item.kind != SourceKind::Proc &&
-        item.kind != SourceKind::Web && item.kind != SourceKind::Shell &&
-        item.target.rfind(L"fire:", 0) != 0) {
-        std::wstring hkey = item_history_key(item);
-        history_.record_launch(hkey);
-        int new_frec = history_.compute_frecency(hkey);
-        int64_t new_ts = history_.get_last_used(hkey);
-        for (auto& si : static_items_) {
-            if (si.target == item.target && si.args == item.args) {
-                si.frecency = new_frec;
-                si.last_used = new_ts;
-                break;
-            }
-        }
-    }
-
-    // Parameterized command substitution ({1} replaced by arguments after first space in query)
-    Item exec_copy = item;
-    size_t ph1 = exec_copy.args.find(L"{1}");
-    if (ph1 != std::wstring::npos) {
-        size_t sp_arg = query_.find(L' ');
-        std::wstring user_arg = (sp_arg != std::wstring::npos && sp_arg + 1 < query_.size())
-            ? query_.substr(sp_arg + 1) : L"";
-        exec_copy.args.replace(ph1, 3, user_arg);
-    }
-
-    // Hide Fire IMMEDIATELY (0ms) before handing off external OS launches (ShellExecuteW can take 200-500ms)
-    bool is_internal = (exec_copy.target.rfind(L"fire:", 0) == 0) ||
-                       (exec_copy.target.rfind(L"sys:", 0) == 0) ||
-                       (exec_copy.kind == SourceKind::Audio) ||
-                       (exec_copy.kind == SourceKind::Proc) ||
-                       (exec_copy.kind == SourceKind::Port) ||
-                       (exec_copy.kind == SourceKind::Window) ||
-                       (exec_copy.kind == SourceKind::Calc) ||
-                       (exec_copy.kind == SourceKind::Clip) ||
-                       (exec_copy.kind == SourceKind::Snippet) ||
-                       (exec_copy.kind == SourceKind::Transform);
-
-    if (!is_internal) {
-        hide_popup();
-        int vstep = config_.volume_step;
-        std::thread([it = std::move(exec_copy), ctrl_mod, vstep]() {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            execute_item(it, ctrl_mod, vstep);
-            CoUninitialize();
-        }).detach();
-        return;
-    }
-
-    bool direct_paste = ctrl_mod && (exec_copy.kind == SourceKind::Clip ||
-                                     exec_copy.kind == SourceKind::Snippet ||
-                                     exec_copy.kind == SourceKind::Transform);
-    SpecialAction act = execute_item(exec_copy, ctrl_mod, config_.volume_step);
-    switch (act) {
-        case SpecialAction::KeepOpen:
-            last_status_item_ = nullptr; // force fresh volume/mic/autostart read
-            if (exec_copy.kind == SourceKind::Audio) {
-                audio_items_ = enumerate_audio_outputs();
-                rebuild_matches();
-            }
-            sync_view();
-            break;
-        case SpecialAction::RefreshProcs:
-            start_async_procs();
-            if (exec_copy.kind == SourceKind::Port) start_async_ports();
-            sync_view();
-            break;
-        case SpecialAction::OpenConfig:   open_config(); break;
-        case SpecialAction::Reload:       reload_all(); break;
-        case SpecialAction::Exit:         PostQuitMessage(0); break;
-        case SpecialAction::None:
-            hide_popup();
-            if (direct_paste) send_ctrl_v();
-            break;
-    }
-}
-
 void LauncherWindow::on_char(wchar_t ch) {
     if (confirm_dialog_.open) return;
     if (ch < 32 || ch == 127) return;
@@ -2398,7 +1783,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                         query_ = sel->title + L" ";
                     } else {
                         std::wstring s = sel->title;
-                        // Strip trailing Far-style " »" submenu marker if present
+                        // Strip trailing Far-style " В»" submenu marker if present
                         if (s.size() >= 2 && s.back() == L'\u00BB') {
                             s.pop_back();
                             while (!s.empty() && s.back() == L' ') s.pop_back();
@@ -2751,8 +2136,8 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
                 out = 0;
                 return true;
             }
-            if (wp == kTimerCountdown) {
-                KillTimer(hwnd(), kTimerCountdown);
+            if (wp == kTimerCountdownId) {
+                KillTimer(hwnd(), kTimerCountdownId);
                 timer_end_sec_ = 0;
                 std::wstring msg = L"Timer finished: " + timer_label_;
                 MessageBeep(MB_ICONINFORMATION);

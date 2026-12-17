@@ -1,5 +1,6 @@
 #pragma once
 
+#include "console_window.h"
 #include "farui/farui.h"
 #include "history.h"
 #include "settings_dialog.h"
@@ -208,6 +209,12 @@ private:
     HINSTANCE          hinst_ = nullptr;
     TetrisWindow       tetris_;
     SettingsDialog     settings_dlg_;
+    ConsoleWindow      console_win_;
+    bool               console_keep_fire_open_ = false;
 };
+
+// Shared UI helpers used by ui.cpp and ui_actions.cpp
+farui::Theme to_farui_theme(const AppConfig& cfg);
+inline constexpr UINT kTimerCountdownId = 102;
 
 } // namespace fire

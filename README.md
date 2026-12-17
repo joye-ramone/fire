@@ -49,7 +49,8 @@ Plus:
 - **Windows Services Control (`svc:` / `Windows Services »`):** Async service list (`[Running]` / `[Stopped]`) with confirmation dialog to start/stop services via elevated `sc.exe`.
 - **Clipboard Transforms (`tf:`):** Instant transforms on current clipboard text — **JSON Pretty-Print / Minify**, **Base64 Encode / Decode**, **URL Encode / Decode**, **UPPER / lower**, **Strip Newlines**, and **SHA-256 Hash** (`Enter` copies, `Ctrl+Enter` pastes directly).
 - **Quick Calculator, Unit Converter, Notes & Timer:** Inline math/unit conversions (`23*47`, `0xff + 0b10110`, `100 km to mi`, `4096 mb to gb`, `72 f to c`, 10-digit Unix timestamps) · `fire:note <note>` → `fire_notes.md` · `fire:timer <sec|min|hr> [label]`.
-- **Quick Actions (`Ctrl+K` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, open containing folder, plus **Open in Editor** / **Open in File Manager** (when `editor` / `file_manager` are set in `fire.ini`).
+- **Quick Actions (`Ctrl+K` or right-click):** Exclude item/filename, demote (`-50`) / boost (`+50`) `[ratings]` in `fire.ini`, run as Administrator, copy path, **Copy File/Folder to Clipboard** & **Paste File(s) Here** (`CF_HDROP`), open containing folder, **Open in Editor** / **Open in File Manager**, plus **Run in Fire Console** (built-in Far-styled live non-interactive output viewer with `Ctrl+C` process-tree stop, `F5`/`R` re-run, and `Ctrl+C` copy all).
+- **Git-Aware `[repos]` (`repo:`):** Instant `[branch]` badge read directly from `.git/HEAD` (<0.1 ms, zero `git.exe` spawning), plus `Ctrl+K` actions for **Open in Terminal**, **Open Remote in Browser** (auto-converts SSH `git@` URLs), **Git Status**, **Git Pull**, and **Git Log** streamed in Fire Console.
 
 ## Interaction Model (3 Layers)
 

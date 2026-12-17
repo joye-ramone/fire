@@ -96,6 +96,8 @@ private:
     Microsoft::WRL::ComPtr<IDWriteInlineObject>   ellipsis_main_;
     Microsoft::WRL::ComPtr<IDWriteInlineObject>   ellipsis_small_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  dyn_brush_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  accent_brush_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  accent2_brush_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap>           icon_bmp_;
     uint64_t                                      icon_bmp_id_ = 0;
 

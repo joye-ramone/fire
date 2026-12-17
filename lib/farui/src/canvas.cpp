@@ -59,7 +59,12 @@ bool Canvas::ensure_target(HWND hwnd, const Theme& theme, float dpi_scale) {
     }
 
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-    rt_->CreateSolidColorBrush(color_from_rgb(theme_.item_fg), dyn_brush_.GetAddressOf());
+    if (FAILED(rt_->CreateSolidColorBrush(color_from_rgb(theme_.item_fg), dyn_brush_.GetAddressOf())) || !dyn_brush_) {
+        release();
+        return false;
+    }
+    rt_->CreateSolidColorBrush(color_from_rgb(theme_.match_fg), accent_brush_.GetAddressOf());
+    rt_->CreateSolidColorBrush(color_from_rgb(0xFF5555), accent2_brush_.GetAddressOf());
 
     float s = dpi_scale_;
     dwrite_factory_->CreateTextFormat(
@@ -94,6 +99,8 @@ void Canvas::resize(int width, int height) {
 void Canvas::release() {
     icon_bmp_.Reset();
     icon_bmp_id_ = 0;
+    accent2_brush_.Reset();
+    accent_brush_.Reset();
     dyn_brush_.Reset();
     ellipsis_small_.Reset();
     ellipsis_main_.Reset();
@@ -210,13 +217,12 @@ void Canvas::text_highlighted(const Rect& r, std::wstring_view str,
     trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
     tl->SetTrimming(&trim, ellipsis(role));
 
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> match_br;
-    if (!highlight_indices.empty()) {
-        rt_->CreateSolidColorBrush(color_from_rgb(match_rgb), match_br.GetAddressOf());
+    if (!highlight_indices.empty() && accent_brush_) {
+        accent_brush_->SetColor(color_from_rgb(match_rgb));
         for (int pos : highlight_indices) {
             if (pos >= 0 && pos < static_cast<int>(str.size())) {
                 DWRITE_TEXT_RANGE range{ static_cast<UINT32>(pos), 1 };
-                tl->SetDrawingEffect(match_br.Get(), range);
+                tl->SetDrawingEffect(accent_brush_.Get(), range);
             }
         }
     }
@@ -240,17 +246,15 @@ void Canvas::text_prefix_accent(const Rect& r, std::wstring_view prefix, std::ws
                                       fmt, r.w, r.h, tl.GetAddressOf());
     if (!tl) return;
 
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> pfx_br;
-    if (!prefix.empty()) {
-        rt_->CreateSolidColorBrush(color_from_rgb(prefix_rgb), pfx_br.GetAddressOf());
+    if (!prefix.empty() && accent_brush_) {
+        accent_brush_->SetColor(color_from_rgb(prefix_rgb));
         DWRITE_TEXT_RANGE range{ 0, static_cast<UINT32>(prefix.size()) };
-        tl->SetDrawingEffect(pfx_br.Get(), range);
+        tl->SetDrawingEffect(accent_brush_.Get(), range);
     }
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> acc_br;
-    if (accel_idx >= 0 && accel_idx < static_cast<int>(rest.size())) {
-        rt_->CreateSolidColorBrush(color_from_rgb(accel_rgb), acc_br.GetAddressOf());
+    if (accel_idx >= 0 && accel_idx < static_cast<int>(rest.size()) && accent2_brush_) {
+        accent2_brush_->SetColor(color_from_rgb(accel_rgb));
         DWRITE_TEXT_RANGE ar{ static_cast<UINT32>(prefix.size() + accel_idx), 1 };
-        tl->SetDrawingEffect(acc_br.Get(), ar);
+        tl->SetDrawingEffect(accent2_brush_.Get(), ar);
     }
     rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), tl.Get(), brush(rest_rgb));
 }
@@ -259,6 +263,7 @@ Canvas::BoxMetrics Canvas::double_box(const Rect& outer, std::wstring_view title
                                       std::wstring_view bottom_hints,
                                       bool show_close_btn, bool close_hovered) {
     BoxMetrics m{};
+    if (!rt_) return m;
     float s = dpi_scale_;
     float b1 = std::round((theme_.font_size * 0.65f) * s) + 0.5f;
     float b2 = b1 + std::round(3.0f * s);

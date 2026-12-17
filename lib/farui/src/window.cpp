@@ -40,7 +40,7 @@ bool Window::create(HINSTANCE hinst,
     if (icon_resource_id > 0) {
         wc.hIcon = LoadIconW(hinst, MAKEINTRESOURCEW(icon_resource_id));
         wc.hIconSm = static_cast<HICON>(LoadImageW(hinst, MAKEINTRESOURCEW(icon_resource_id),
-                                                   IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
+                                                   IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR | LR_SHARED));
     }
     RegisterClassExW(&wc);
 
@@ -73,8 +73,9 @@ bool Window::create(HINSTANCE hinst,
 }
 
 void Window::set_theme(const Theme& theme) {
+    bool font_changed = (theme.font_name != theme_.font_name || theme.font_size != theme_.font_size);
     theme_ = theme;
-    canvas_.release();
+    if (font_changed) canvas_.release();
     if (visible_) invalidate();
 }
 
@@ -96,12 +97,12 @@ void Window::set_bounds(int x, int y, int w, int h, bool show, bool activate) {
     win_h_ = h;
 
     if (geom_changed) {
+        if (show) visible_ = true;
         UINT flags = 0;
         if (show) flags |= SWP_SHOWWINDOW;
         if (!activate) flags |= SWP_NOACTIVATE;
         HWND z = topmost_ ? HWND_TOPMOST : HWND_TOP;
         SetWindowPos(hwnd_, z, x, y, w, h, flags);
-        if (show) visible_ = true;
     }
     if (size_changed) {
         canvas_.resize(w, h);
@@ -317,8 +318,19 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
 
+        case WM_MOVE:
+            win_x_ = static_cast<int>(static_cast<short>(LOWORD(lp)));
+            win_y_ = static_cast<int>(static_cast<short>(HIWORD(lp)));
+            return 0;
+
         case WM_DESTROY:
             if (events_.on_destroy) events_.on_destroy();
+            return 0;
+
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+            hwnd_ = nullptr;
+            visible_ = false;
             return 0;
     }
     return DefWindowProcW(hwnd_, msg, wp, lp);

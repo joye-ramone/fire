@@ -25,12 +25,15 @@ add_executable(fire WIN32
     src/history.cpp
     src/calc.cpp
     src/fuzzy.cpp
-    src/sources.cpp
+    src/sources_static.cpp
+    src/sources_live.cpp
     src/sysinfo.cpp
     src/tetris.cpp
     src/settings_dialog.cpp
+    src/console_window.cpp
     src/launcher.cpp
     src/ui.cpp
+    src/ui_actions.cpp
     src/fire.rc
 )
 

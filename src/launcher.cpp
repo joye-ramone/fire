@@ -16,6 +16,7 @@
 #include <cwctype>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace fire {
 
@@ -31,7 +32,9 @@ void copy_text_to_clipboard(const std::wstring& text) {
         if (dst) {
             memcpy(dst, text.c_str(), bytes);
             GlobalUnlock(mem);
-            SetClipboardData(CF_UNICODETEXT, mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) {
+                GlobalFree(mem);
+            }
         } else {
             GlobalFree(mem);
         }
@@ -470,7 +473,11 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
             return SpecialAction::None;
         }
         if (item.target == L"sys:emptybin") {
-            SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
+            std::thread([]() {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
+                CoUninitialize();
+            }).detach();
             return SpecialAction::None;
         }
         if (item.target == L"sys:volup") {
@@ -505,30 +512,8 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
         std::wstring ext = lower_ext(item.target);
         if (ext == L".ps1") {
             std::wstring ps_args = L"-NoExit -ExecutionPolicy Bypass -File \"" + item.target + L"\"";
-            // Multi-launch commands separated by ";;" (e.g. "wt.exe ;; notepad.exe")
-    std::wstring full_cmd = item.args.empty() ? item.target : (item.target + L" " + item.args);
-    if (full_cmd.find(L";;") != std::wstring::npos) {
-        size_t start = 0;
-        while (start < full_cmd.size()) {
-            size_t sep = full_cmd.find(L";;", start);
-            std::wstring part = (sep == std::wstring::npos) ? full_cmd.substr(start) : full_cmd.substr(start, sep - start);
-            size_t s0 = 0; while (s0 < part.size() && iswspace(part[s0])) ++s0;
-            size_t s1 = part.size(); while (s1 > s0 && iswspace(part[s1 - 1])) --s1;
-            part = part.substr(s0, s1 - s0);
-            if (!part.empty()) {
-                size_t sp = part.find(L' ');
-                std::wstring t = (sp == std::wstring::npos) ? part : part.substr(0, sp);
-                std::wstring a = (sp == std::wstring::npos) ? L"" : part.substr(sp + 1);
-                ShellExecuteW(nullptr, run_as_admin ? L"runas" : L"open",
-                              t.c_str(), a.empty() ? nullptr : a.c_str(), nullptr, SW_SHOWNORMAL);
-            }
-            if (sep == std::wstring::npos) break;
-            start = sep + 2;
-        }
-        return SpecialAction::None;
-    }
-
-    const wchar_t* verb = run_as_admin ? L"runas" : L"open";
+            if (!item.args.empty()) ps_args += L" " + item.args;
+            const wchar_t* verb = run_as_admin ? L"runas" : L"open";
             ShellExecuteW(nullptr, verb, L"powershell.exe", ps_args.c_str(),
                           item.workdir.empty() ? nullptr : item.workdir.c_str(), SW_SHOWNORMAL);
             return SpecialAction::None;
@@ -546,9 +531,22 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
             size_t s1 = part.size(); while (s1 > s0 && iswspace(part[s1 - 1])) --s1;
             part = part.substr(s0, s1 - s0);
             if (!part.empty()) {
-                size_t sp = part.find(L' ');
-                std::wstring t = (sp == std::wstring::npos) ? part : part.substr(0, sp);
-                std::wstring a = (sp == std::wstring::npos) ? L"" : part.substr(sp + 1);
+                std::wstring t, a;
+                if (part.front() == L'"') {
+                    size_t qend = part.find(L'"', 1);
+                    if (qend != std::wstring::npos) {
+                        t = part.substr(1, qend - 1);
+                        a = part.substr(qend + 1);
+                        size_t as = 0; while (as < a.size() && iswspace(a[as])) ++as;
+                        a = a.substr(as);
+                    } else {
+                        t = part;
+                    }
+                } else {
+                    size_t sp = part.find(L' ');
+                    t = (sp == std::wstring::npos) ? part : part.substr(0, sp);
+                    a = (sp == std::wstring::npos) ? L"" : part.substr(sp + 1);
+                }
                 ShellExecuteW(nullptr, run_as_admin ? L"runas" : L"open",
                               t.c_str(), a.empty() ? nullptr : a.c_str(), nullptr, SW_SHOWNORMAL);
             }
