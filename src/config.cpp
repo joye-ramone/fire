@@ -406,6 +406,35 @@ AppConfig load_config(const std::wstring& path) {
                     cfg.rating_rules.push_back(RatingRule{key, delta});
                 }
             } catch (...) {}
+        } else if (section == L"colors") {
+            // Format: [file:|folder:|any:] mask1;mask2 = RRGGBB   (default scope: file:)
+            uint32_t rgb = parse_hex_color(val, 0);
+            if (!key.empty() && rgb != 0) {
+                ColorRule cr;
+                cr.rgb = rgb;
+                std::wstring mask_list = key;
+                std::wstring lk = to_lower(key);
+                if (lk.rfind(L"folder:", 0) == 0) {
+                    cr.scope = ColorScope::Folder;
+                    mask_list = trim(key.substr(7));
+                } else if (lk.rfind(L"dir:", 0) == 0) {
+                    cr.scope = ColorScope::Folder;
+                    mask_list = trim(key.substr(4));
+                } else if (lk.rfind(L"file:", 0) == 0) {
+                    cr.scope = ColorScope::File;
+                    mask_list = trim(key.substr(5));
+                } else if (lk.rfind(L"any:", 0) == 0 || lk.rfind(L"all:", 0) == 0) {
+                    cr.scope = ColorScope::Any;
+                    mask_list = trim(key.substr(4));
+                }
+                std::wstringstream ms(mask_list);
+                std::wstring tok;
+                while (std::getline(ms, tok, L';')) {
+                    tok = trim(tok);
+                    if (!tok.empty()) cr.masks.push_back(std::move(tok));
+                }
+                if (!cr.masks.empty()) cfg.color_rules.push_back(std::move(cr));
+            }
         } else if (section == L"snippets") {
             // Format: Name = text to copy | optional hotkey
             Item item;
@@ -513,6 +542,56 @@ int compute_rating_bonus(const AppConfig& config, const Item& item) {
         }
     }
     return total;
+}
+
+uint32_t match_file_color(const AppConfig& config, const Item& item) {
+    // 1. User-configured [colors] masks for real files & folders
+    bool is_real_file = (item.kind == SourceKind::File) ||
+                        (item.kind == SourceKind::Tool &&
+                         !item.workdir.empty() &&
+                         item.target.rfind(L"shell:", 0) != 0);
+    if (is_real_file && !config.color_rules.empty()) {
+        std::wstring name;
+        std::wstring t = item.target;
+        while (t.size() > 3 && (t.back() == L'\\' || t.back() == L'/')) t.pop_back();
+        size_t slash = t.find_last_of(L"\\/");
+        name = (slash != std::wstring::npos && slash + 1 < t.size())
+                   ? t.substr(slash + 1)
+                   : item.title;
+        while (!name.empty() && (name.back() == L'\\' || name.back() == L'/')) name.pop_back();
+        if (!name.empty()) {
+            for (const auto& rule : config.color_rules) {
+                if (item.is_folder && rule.scope == ColorScope::File) continue;
+                if (!item.is_folder && rule.scope == ColorScope::Folder) continue;
+                for (const auto& m : rule.masks) {
+                    if (glob_match_ci(m, name)) return rule.rgb;
+                }
+            }
+        }
+        return 0;
+    }
+
+    // 2. Semantic colors for built-in actions, Quick Actions, and Menus
+    const auto& tgt = item.target;
+    if (tgt == L"sys:restart" || tgt == L"sys:shutdown" || tgt == L"sys:signout" ||
+        tgt == L"sys:emptybin" || tgt == L"fire:exit" ||
+        tgt == L"act:exclude" || tgt == L"act:exclude_file" || tgt == L"act:demote") {
+        return 0xFF6666; // Red: destructive / exit / exclude
+    }
+    if (tgt == L"act:admin") {
+        return 0xFFAA44; // Amber: elevated admin action
+    }
+    if (tgt == L"act:run_console" || tgt == L"act:repo_terminal" || tgt == L"act:repo_remote" ||
+        tgt == L"act:git_status" || tgt == L"act:git_pull" || tgt == L"act:git_log" ||
+        tgt == L"act:open_editor" || tgt == L"act:open_fm" || tgt == L"act:open_folder" ||
+        tgt == L"act:boost" || tgt == L"act:paste_files" ||
+        item.kind == SourceKind::Fire) {
+        return 0x55FF55; // Bright green: primary / Fire actions
+    }
+    if (item.kind == SourceKind::Group) {
+        return 0xFFFF55; // Yellow: <Menu> submenus
+    }
+    return 0;
 }
 
 bool append_ini_entry(const std::wstring& config_path,

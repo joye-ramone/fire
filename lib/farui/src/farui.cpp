@@ -292,7 +292,7 @@ void PopupWindow::update_info_panel() {
 
 void PopupWindow::paint_main(Canvas& cv, const Rect& bounds) {
     float s = cv.dpi_scale();
-    auto box = cv.double_box(bounds, vm_.title, vm_.hints_text, true, hovered_close_);
+    auto box = cv.double_box(bounds, vm_.title, vm_.hints_text, true, hovered_close_, vm_.left_badge);
     close_rect_ = box.close_rect;
 
     Rect body = box.inner;

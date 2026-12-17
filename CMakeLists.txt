@@ -10,7 +10,7 @@ endif()
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(fire LANGUAGES CXX)
+project(fire VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,6 +36,8 @@ add_executable(fire WIN32
     src/ui_actions.cpp
     src/fire.rc
 )
+
+target_compile_definitions(fire PRIVATE FIRE_VERSION=L"${PROJECT_VERSION}")
 
 if(MSVC)
     target_compile_options(fire PRIVATE /W4 /utf-8 /EHsc)

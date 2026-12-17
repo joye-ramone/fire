@@ -74,7 +74,8 @@ public:
     };
     BoxMetrics double_box(const Rect& outer, std::wstring_view title,
                           std::wstring_view bottom_hints = {},
-                          bool show_close_btn = false, bool close_hovered = false);
+                          bool show_close_btn = false, bool close_hovered = false,
+                          std::wstring_view left_badge = {});
     void single_box(const Rect& r, std::wstring_view title = {});
     void section_divider(float x1, float x2, float y, std::wstring_view title = {},
                          std::wstring_view left_badge = {});

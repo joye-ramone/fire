@@ -20,6 +20,7 @@ struct ListRow {
     std::wstring     detail;       // optional dim secondary text (e.g. compact path)
     std::wstring     tag;          // right-aligned tag (e.g. "<App>")
     std::vector<int> highlights;   // char indices in title highlighted in match_fg
+    uint32_t         title_fg = 0; // optional per-row title RGB override (0 = theme.item_fg)
 };
 
 struct HotkeyEntry {

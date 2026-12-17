@@ -20,6 +20,9 @@ bool is_excluded(const AppConfig& config, const Item& item);
 // Sums all matching [ratings] pattern score deltas for an item.
 int compute_rating_bonus(const AppConfig& config, const Item& item);
 
+// Returns RGB color override from [colors] for real files (0 = default theme.item_fg).
+uint32_t match_file_color(const AppConfig& config, const Item& item);
+
 // Appends `entry_line` under `[section_name]` in fire.ini (creates section if missing).
 bool append_ini_entry(const std::wstring& config_path,
                       const std::wstring& section_name,

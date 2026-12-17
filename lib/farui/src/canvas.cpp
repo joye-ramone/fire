@@ -261,7 +261,8 @@ void Canvas::text_prefix_accent(const Rect& r, std::wstring_view prefix, std::ws
 
 Canvas::BoxMetrics Canvas::double_box(const Rect& outer, std::wstring_view title,
                                       std::wstring_view bottom_hints,
-                                      bool show_close_btn, bool close_hovered) {
+                                      bool show_close_btn, bool close_hovered,
+                                      std::wstring_view left_badge) {
     BoxMetrics m{};
     if (!rt_) return m;
     float s = dpi_scale_;
@@ -282,6 +283,14 @@ Canvas::BoxMetrics Canvas::double_box(const Rect& outer, std::wstring_view title
                        brush(theme_.border), 1.0f);
 
     float box_h = std::round((theme_.font_size + 4.0f) * s);
+
+    if (!left_badge.empty()) {
+        float lw = measure_text_width(left_badge, FontRole::Small);
+        float lx = std::round(outer.x + b2 + 10.0f * s);
+        float ly = std::round(outer.y + border_mid - box_h * 0.5f);
+        fill_rect({ lx - 2.0f * s, outer.y, lw + 4.0f * s, b2 + 2.0f }, theme_.bg);
+        text({ lx, ly, lw + 2.0f, box_h }, left_badge, theme_.hint_fg, FontRole::Small);
+    }
 
     if (!title.empty()) {
         float tw = measure_text_width(title, FontRole::Small);

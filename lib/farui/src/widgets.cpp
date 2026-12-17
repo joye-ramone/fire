@@ -120,6 +120,7 @@ void draw_list_view(Canvas& cv, const Rect& area,
             cv.text(tag_rc, row.tag, is_sel ? t.sel_fg : t.item_dim_fg, FontRole::Small, Align::Right);
         }
 
+        uint32_t row_title_rgb = is_sel ? t.sel_fg : (row.title_fg ? row.title_fg : t.item_fg);
         if (!row.detail.empty()) {
             float gap = 14.0f * s;
             float title_w = cv.measure_text_width(row.title, FontRole::Main);
@@ -128,7 +129,7 @@ void draw_list_view(Canvas& cv, const Rect& area,
             float col_end = std::max(default_col_w, clamped_title_w + gap);
             Rect title_rc{ inner.x, inner.y, std::min(inner.w, col_end - gap + 4.0f * s), inner.h };
             cv.text_highlighted(title_rc, row.title, row.highlights,
-                                is_sel ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+                                row_title_rgb, t.match_fg, FontRole::Main);
             float detail_x = std::round(inner.x + col_end);
             float detail_w = inner.right() - detail_x;
             if (detail_w >= 40.0f * s) {
@@ -138,7 +139,7 @@ void draw_list_view(Canvas& cv, const Rect& area,
             }
         } else {
             cv.text_highlighted(inner, row.title, row.highlights,
-                                is_sel ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+                                row_title_rgb, t.match_fg, FontRole::Main);
         }
     }
 }

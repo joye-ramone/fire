@@ -113,6 +113,14 @@ struct RatingRule {
     int          delta = 0;
 };
 
+enum class ColorScope { File, Folder, Any };
+
+struct ColorRule {
+    ColorScope                scope = ColorScope::File;
+    std::vector<std::wstring> masks; // e.g. "*.exe", "*.ps1", "_*", "*"
+    uint32_t                  rgb = 0;
+};
+
 struct CustomMenu {
     std::wstring      name;
     std::vector<Item> items;
@@ -162,6 +170,7 @@ struct AppConfig {
 
     std::vector<std::wstring> exclude_patterns;
     std::vector<RatingRule>   rating_rules; // [ratings] pattern = +/-score
+    std::vector<ColorRule>    color_rules;  // [colors] mask1;mask2 = RRGGBB
     std::vector<std::wstring> tool_folders; // paths for FolderWatcher
     std::vector<FolderRule>   folder_rules; // parsed [folders] rules with optional ext/depth filters
     std::vector<RepoRule>     repo_rules;   // [repos] git repo roots with optional depth=N

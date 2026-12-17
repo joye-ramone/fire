@@ -64,26 +64,36 @@ const wchar_t* tab_label(ScopeFilter scope) {
     return L"Recent";
 }
 
-const wchar_t* scope_title(ScopeFilter scope, bool is_shell) {
-    if (is_shell) return L" FIRE: SHELL ";
+#ifndef FIRE_VERSION
+#define FIRE_VERSION L"0.7.0"
+#endif
+
+const wchar_t* scope_title_name(ScopeFilter scope, bool is_shell) {
+    if (is_shell) return L"SHELL";
     switch (scope) {
-        case ScopeFilter::Recent:   return L" FIRE: RECENT ";
-        case ScopeFilter::Custom:   return L" FIRE: COMMANDS ";
-        case ScopeFilter::Tools:    return L" FIRE: TOOLS ";
-        case ScopeFilter::Apps:     return L" FIRE: APPS ";
-        case ScopeFilter::Windows:  return L" FIRE: WINDOWS ";
-        case ScopeFilter::Settings: return L" FIRE: SETTINGS ";
-        case ScopeFilter::Clip:     return L" FIRE: CLIPBOARD ";
-        case ScopeFilter::Procs:    return L" FIRE: PROCESSES ";
-        case ScopeFilter::Files:    return L" FIRE: EVERYTHING ";
-        case ScopeFilter::All:      return L" FIRE: ALL ";
-        case ScopeFilter::System:   return L" FIRE: SYSTEM ";
-        case ScopeFilter::Audio:    return L" FIRE: AUDIO OUTPUTS ";
-        case ScopeFilter::Tile:     return L" FIRE: WINDOW TILING ";
-        case ScopeFilter::Ports:    return L" FIRE: LISTENING PORTS ";
-        case ScopeFilter::Services: return L" FIRE: WINDOWS SERVICES ";
+        case ScopeFilter::Recent:   return L"RECENT";
+        case ScopeFilter::Custom:   return L"COMMANDS";
+        case ScopeFilter::Tools:    return L"TOOLS";
+        case ScopeFilter::Apps:     return L"APPS";
+        case ScopeFilter::Windows:  return L"WINDOWS";
+        case ScopeFilter::Settings: return L"SETTINGS";
+        case ScopeFilter::Clip:     return L"CLIPBOARD";
+        case ScopeFilter::Procs:    return L"PROCESSES";
+        case ScopeFilter::Files:    return L"EVERYTHING";
+        case ScopeFilter::All:      return L"ALL";
+        case ScopeFilter::System:   return L"SYSTEM";
+        case ScopeFilter::Audio:    return L"AUDIO OUTPUTS";
+        case ScopeFilter::Tile:     return L"WINDOW TILING";
+        case ScopeFilter::Ports:    return L"LISTENING PORTS";
+        case ScopeFilter::Services: return L"WINDOWS SERVICES";
     }
-    return L" FIRE ";
+    return L"";
+}
+
+std::wstring scope_title(ScopeFilter scope, bool is_shell) {
+    const wchar_t* name = scope_title_name(scope, is_shell);
+    if (!name || !name[0]) return L" FIRE ";
+    return std::wstring(L" FIRE: ") + name + L" ";
 }
 
 bool is_live_path_query(const std::wstring& q) {
@@ -602,7 +612,7 @@ void LauncherWindow::add_tray_icon() {
     HICON ico = static_cast<HICON>(LoadImageW(
         GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
     nid.hIcon = ico ? ico : LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(nid.szTip, L"Fire Launcher (Alt+Space)");
+    wcscpy_s(nid.szTip, L"Fire v" FIRE_VERSION L" Launcher");
     Shell_NotifyIconW(NIM_ADD, &nid);
 }
 
@@ -854,6 +864,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         }
     }
 
+    vm.left_badge = std::wstring(L" v") + FIRE_VERSION + L" ";
     if (is_shell) {
         vm.prompt = L"?";
     } else if (is_calc) {
@@ -924,6 +935,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
             }
             row.tag = item_tag(it);
             row.highlights = m.matched_indices;
+            row.title_fg = match_file_color(config_, it);
             vm.visible_rows.push_back(std::move(row));
         }
     }
