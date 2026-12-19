@@ -1786,13 +1786,14 @@ void LauncherWindow::open_modal(std::wstring title, std::wstring message, std::w
     confirm_dialog_.message = std::move(message);
     confirm_dialog_.ok_label = std::move(ok_label);
     confirm_dialog_.cancel_label = std::move(cancel_label);
-    confirm_dialog_.focused_btn = 0;
+    confirm_dialog_.set_default(0);
 }
 
 // Closes the dialog and forgets what its buttons do.
 void LauncherWindow::drop_modal() {
     confirm_dialog_.open = false;
     confirm_dialog_.is_input = false;
+    confirm_dialog_.warning = false;
     modal_on_ok_ = nullptr;
     modal_on_no_ = nullptr;
     modal_takes_letters_ = true;

@@ -45,6 +45,8 @@ public:
     IDWriteInlineObject*  ellipsis(FontRole role) const;
     float                 dpi_scale() const { return dpi_scale_; }
     const Theme&          theme() const { return theme_; }
+    // Other colors for what is drawn next. The font must be the same: that takes ensure_target.
+    void                  set_colors(const Theme& theme) { theme_ = theme; }
 
     // Primitives
     void fill_rect(const Rect& r, uint32_t rgb, float alpha = 1.0f);

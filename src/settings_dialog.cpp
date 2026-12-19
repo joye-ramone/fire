@@ -499,19 +499,11 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
         st_y += row_h + 8.0f * s;
     }
 
-    // 5. Far-style bracket buttons: { Save }  [ Edit INI ]  [ Cancel ]
+    // 5. Far-style buttons: { Save }  [ Edit INI ]  [ Cancel ]
     int base_btn = 7 + static_cast<int>(checks_.size());
-    auto fmt_btn = [&](int idx, std::wstring_view lbl) {
-        bool foc = (focus_idx_ == idx);
-        return (foc ? L"{ " : L"[ ") + std::wstring(lbl) + (foc ? L" }" : L" ]");
-    };
-    std::wstring s_save = fmt_btn(base_btn + 0, L"Save");
-    std::wstring s_ini  = fmt_btn(base_btn + 1, L"Edit INI");
-    std::wstring s_can  = fmt_btn(base_btn + 2, L"Cancel");
-
-    float w1 = cv.measure_text_width(s_save, farui::FontRole::Main) + 14.0f * s;
-    float w2 = cv.measure_text_width(s_ini,  farui::FontRole::Main) + 14.0f * s;
-    float w3 = cv.measure_text_width(s_can,  farui::FontRole::Main) + 14.0f * s;
+    float w1 = farui::button_width(cv, L"Save");
+    float w2 = farui::button_width(cv, L"Edit INI");
+    float w3 = farui::button_width(cv, L"Cancel");
     float gap = 14.0f * s;
     float tot = w1 + w2 + w3 + gap * 2.0f;
     float bx = std::round(btn_row.x + (btn_row.w - tot) * 0.5f);
@@ -520,9 +512,9 @@ void SettingsDialog::paint(farui::Canvas& cv, const farui::Rect& bounds) {
     btn_ini_    = { bx + w1 + gap, btn_row.y, w2, btn_row.h };
     btn_cancel_ = { bx + w1 + w2 + gap * 2.0f, btn_row.y, w3, btn_row.h };
 
-    cv.text(btn_save_,   s_save, focus_idx_ == base_btn + 0 ? t.match_fg : t.item_fg, farui::FontRole::Main, farui::Align::Center);
-    cv.text(btn_ini_,    s_ini,  focus_idx_ == base_btn + 1 ? t.match_fg : t.item_fg, farui::FontRole::Main, farui::Align::Center);
-    cv.text(btn_cancel_, s_can,  focus_idx_ == base_btn + 2 ? t.match_fg : t.item_fg, farui::FontRole::Main, farui::Align::Center);
+    farui::draw_button(cv, btn_save_,   L"Save",     { .is_default = true, .focused = focus_idx_ == base_btn });
+    farui::draw_button(cv, btn_ini_,    L"Edit INI", { .focused = focus_idx_ == base_btn + 1 });
+    farui::draw_button(cv, btn_cancel_, L"Cancel",   { .focused = focus_idx_ == base_btn + 2 });
 }
 
 } // namespace fire

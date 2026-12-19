@@ -336,7 +336,7 @@ void PopupWindow::update_notice_panel() {
     float b2 = std::round((theme_.font_size * 0.65f) * s) + 0.5f + std::round(3.0f * s);
     float content_w = cv.measure_text_width(vm_.notice.text, FontRole::Main);
     if (!vm_.notice.button.empty()) {
-        content_w += cv.measure_text_width(L"[ " + vm_.notice.button + L" ]", FontRole::Main) + 32.0f * s;
+        content_w += button_width(cv, vm_.notice.button) + 16.0f * s;
     }
     int min_w = static_cast<int>(std::round(260.0f * s));
     int w = static_cast<int>(std::round((b2 + 15.0f * s) * 2.0f + content_w));
@@ -433,10 +433,8 @@ void PopupWindow::paint_notice(Canvas& cv, const Rect& bounds) {
     Rect row = box.inner.inset(12.0f * s, 4.0f * s);
     notice_button_rect_ = {};
     if (!vm_.notice.button.empty()) {
-        std::wstring label = L"[ " + vm_.notice.button + L" ]";
-        notice_button_rect_ = row.split_right(cv.measure_text_width(label, FontRole::Main) + 16.0f * s, 14.0f * s);
-        if (hovered_notice_button_) cv.fill_rect(notice_button_rect_, theme_.sel_bg);
-        cv.text(notice_button_rect_, label, theme_.match_fg, FontRole::Main, Align::Center);
+        notice_button_rect_ = row.split_right(button_width(cv, vm_.notice.button), 14.0f * s);
+        draw_button(cv, notice_button_rect_, vm_.notice.button, { .hovered = hovered_notice_button_ });
     }
     cv.text(row, vm_.notice.text, vm_.notice.is_error ? 0xFF5555 : theme_.item_fg, FontRole::Main, Align::Left, true);
 }

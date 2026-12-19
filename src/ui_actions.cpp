@@ -532,7 +532,7 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         confirm_dialog_.input_text = old_p.filename().wstring();
         confirm_dialog_.ok_label = L" Rename ";
         confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.focused_btn = 0;
+        confirm_dialog_.set_default(0);
         modal_on_ok_ = [this, old_p](const std::wstring& new_name) {
             if (!new_name.empty() && new_name != old_p.filename().wstring()) {
                 std::error_code ec;
@@ -552,7 +552,7 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         confirm_dialog_.input_text.clear();
         confirm_dialog_.ok_label = L" Create ";
         confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.focused_btn = 0;
+        confirm_dialog_.set_default(0);
         modal_on_ok_ = [this, parent_p](const std::wstring& folder_name) {
             if (!folder_name.empty()) {
                 std::error_code ec;
@@ -568,11 +568,12 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         std::wstring fname = std::filesystem::path(del_path).filename().wstring();
         confirm_dialog_.open = true;
         confirm_dialog_.is_input = false;
+        confirm_dialog_.warning = true;
         confirm_dialog_.title = L" DELETE ";
         confirm_dialog_.message = L"Move \"" + fname + L"\" to Recycle Bin?";
         confirm_dialog_.ok_label = L" Delete ";
         confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.focused_btn = 1;
+        confirm_dialog_.set_default(1);
         modal_on_ok_ = [this, del_path](const std::wstring&) {
             close_quick_actions();
             std::thread([p = del_path]() {
@@ -620,11 +621,12 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         std::wstring title = action_target_.title;
         confirm_dialog_.open = true;
         confirm_dialog_.is_input = false;
+        confirm_dialog_.warning = true;
         confirm_dialog_.title = L" RESTART PROCESS ";
         confirm_dialog_.message = L"Terminate & relaunch \"" + std::filesystem::path(exe).filename().wstring() + L"\"?";
         confirm_dialog_.ok_label = L" Restart ";
         confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.focused_btn = 1;
+        confirm_dialog_.set_default(1);
         modal_on_ok_ = [this, pid, exe](const std::wstring&) {
             close_quick_actions();
             hide_popup();
@@ -979,13 +981,14 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         pending_confirm_item_ = *item;
         pending_confirm_ctrl_ = ctrl_mod;
         confirm_dialog_.open = true;
+        confirm_dialog_.warning = true;
         confirm_dialog_.title = L" CONFIRM ";
         confirm_dialog_.message = (item->kind == SourceKind::Proc)
             ? (L"Terminate " + item->target + L"?")
             : (L"Run \"" + item->title + L"\"?");
         confirm_dialog_.ok_label = L" Yes ";
         confirm_dialog_.cancel_label = L" No ";
-        confirm_dialog_.focused_btn = 1; // default safely to No
+        confirm_dialog_.set_default(1); // default safely to No
         sync_view();
         return;
     }

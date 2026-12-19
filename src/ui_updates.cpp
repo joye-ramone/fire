@@ -54,7 +54,7 @@ void LauncherWindow::start_updates() {
                L" Yes ", L" No ");
     // It may come up while something is typed: letters do not answer it, and Enter alone does not say yes.
     modal_takes_letters_ = false;
-    confirm_dialog_.focused_btn = 1;
+    confirm_dialog_.set_default(1);
     modal_on_ok_ = [this](const std::wstring&) {
         config_.check_updates = true;
         set_ini_key(config_path_, L"general", L"check_updates", L"true");

@@ -269,30 +269,99 @@ void draw_status_bar(Canvas& cv, const Rect& area,
     }
 }
 
-void draw_checkbox(Canvas& cv, const Rect& area, bool checked,
-                   std::wstring_view label, int accel_idx, bool focused) {
+static std::wstring_view trim_spaces(std::wstring_view sv) {
+    while (!sv.empty() && sv.front() == L' ') sv.remove_prefix(1);
+    while (!sv.empty() && sv.back() == L' ') sv.remove_suffix(1);
+    return sv;
+}
+
+// The accelerator's place as text_highlighted wants it, or nothing.
+static std::vector<int> accel_highlight(std::wstring_view label, int accel_idx, int offset, bool disabled) {
+    if (disabled || accel_idx < 0 || accel_idx >= static_cast<int>(label.size())) return {};
+    return { offset + accel_idx };
+}
+
+static void draw_toggle(Canvas& cv, const Rect& area, std::wstring_view mark,
+                        std::wstring_view label, int accel_idx, bool focused, bool disabled) {
     const auto& t = cv.theme();
-    if (focused) cv.fill_rect(area, t.sel_bg);
-    std::wstring text = (checked ? L"[x] " : L"[ ] ");
-    text.append(label);
-    std::vector<int> hl;
-    if (accel_idx >= 0 && accel_idx < static_cast<int>(label.size())) {
-        hl.push_back(4 + accel_idx);
+    uint32_t fg = disabled ? t.disabled_fg() : t.item_fg;
+    focused = focused && !disabled;
+
+    Rect rest = area;
+    Rect mark_rc = rest.split_left(cv.measure_text_width(mark, FontRole::Main),
+                                   cv.measure_text_width(L" ", FontRole::Main));
+    if (focused) {
+        float h = std::min(area.h, std::round((t.font_size + 4.0f) * cv.dpi_scale()));
+        cv.fill_rect({ mark_rc.x, std::round(area.y + (area.h - h) * 0.5f), mark_rc.w, h }, t.focus_bg());
     }
-    cv.text_highlighted(area, text, hl, focused ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+    cv.text(mark_rc, mark, focused ? t.focus_fg() : fg, FontRole::Main);
+    cv.text_highlighted(rest, label, accel_highlight(label, accel_idx, 0, disabled), fg, t.match_fg, FontRole::Main);
+}
+
+void draw_checkbox(Canvas& cv, const Rect& area, bool checked,
+                   std::wstring_view label, int accel_idx, bool focused, bool disabled) {
+    draw_toggle(cv, area, checked ? L"[x]" : L"[ ]", label, accel_idx, focused, disabled);
 }
 
 void draw_radio(Canvas& cv, const Rect& area, bool selected,
-                std::wstring_view label, int accel_idx, bool focused) {
+                std::wstring_view label, int accel_idx, bool focused, bool disabled) {
+    draw_toggle(cv, area, selected ? L"(\u2022)" : L"( )", label, accel_idx, focused, disabled);
+}
+
+static std::wstring button_text(std::wstring_view label, bool is_default) {
+    std::wstring text = is_default ? L"{ " : L"[ ";
+    text.append(trim_spaces(label));
+    text.append(is_default ? L" }" : L" ]");
+    return text;
+}
+
+float button_width(Canvas& cv, std::wstring_view label) {
+    // Braces and brackets differ in width in a proportional font.
+    return std::max(cv.measure_text_width(button_text(label, true), FontRole::Main),
+                    cv.measure_text_width(button_text(label, false), FontRole::Main)) +
+           16.0f * cv.dpi_scale();
+}
+
+void draw_button(Canvas& cv, const Rect& area, std::wstring_view label,
+                 const ButtonState& state, int accel_idx) {
     const auto& t = cv.theme();
-    if (focused) cv.fill_rect(area, t.sel_bg);
-    std::wstring text = (selected ? L"(\u2022) " : L"( ) ");
-    text.append(label);
-    std::vector<int> hl;
-    if (accel_idx >= 0 && accel_idx < static_cast<int>(label.size())) {
-        hl.push_back(4 + accel_idx);
+    float s = cv.dpi_scale();
+    bool focused = state.focused && !state.disabled;
+
+    float h = std::min(area.h, std::round((t.font_size + 6.0f) * s));
+    Rect face{ area.x, std::round(area.y + (area.h - h) * 0.5f), area.w, h };
+    if (focused) cv.fill_rect(face, t.focus_bg());
+    if (state.hovered && !state.disabled) cv.stroke_rect(face, t.prompt_fg, 1.0f);
+
+    std::wstring_view trimmed = trim_spaces(label);
+    int leading = trimmed.empty() ? 0 : static_cast<int>(trimmed.data() - label.data());
+    std::wstring text = button_text(label, state.is_default);
+    float tw = cv.measure_text_width(text, FontRole::Main);
+    float tx = std::round(face.x + std::max(0.0f, face.w - tw) * 0.5f);
+    cv.text_highlighted({ tx, face.y, face.right() - tx, face.h }, text,
+                        accel_highlight(trimmed, accel_idx - leading, 2, state.disabled),
+                        state.disabled ? t.disabled_fg() : (focused ? t.focus_fg() : t.item_fg),
+                        t.match_fg, FontRole::Main);
+}
+
+void draw_progress(Canvas& cv, const Rect& area, float percent_0_to_100, bool show_percent) {
+    if (area.empty()) return;
+    const auto& t = cv.theme();
+    float pct = std::clamp(percent_0_to_100, 0.0f, 100.0f);
+    Rect bar = area;
+    if (show_percent) {
+        std::wstring num = std::to_wstring(static_cast<int>(pct));
+        Rect num_rc = bar.split_right(cv.measure_text_width(L" 100%", FontRole::Main));
+        cv.text(num_rc, num + L"%", t.item_fg, FontRole::Main, Align::Right);
     }
-    cv.text_highlighted(area, text, hl, focused ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
+    float cell = cv.measure_text_width(L"0", FontRole::Main);
+    if (cell <= 0.0f) return;
+    // Whole cells, rounded down: the bar is full only at 100%.
+    float cells = std::floor(bar.w / cell);
+    if (cells < 1.0f) return;
+    float filled = std::floor(cells * pct / 100.0f);
+    bar.w = cells * cell;
+    cv.progress_bar(bar, filled / cells * 100.0f, t.item_fg, t.item_dim_fg);
 }
 
 // Breaks text into lines at '\n' and, where a line is too wide, between words.
@@ -327,6 +396,9 @@ void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
 
     // Dim backdrop
     cv.fill_rect(window_bounds, 0x000000, 0.65f);
+
+    const Theme window_theme = t; // t is the canvas's own: it changes with set_colors
+    if (warning) cv.set_colors(window_theme.warning());
 
     bool several = !is_input && message.find(L'\n') != std::wstring::npos;
     float dw = std::min(window_bounds.w - 40.0f * s, std::round((several ? 660.0f : (is_input ? 540.0f : 460.0f)) * s));
@@ -367,33 +439,25 @@ void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
         cv.text(inner, message, t.item_fg, FontRole::Main, Align::Center, true);
     }
 
-    auto trim_lbl = [](std::wstring_view sv) {
-        while (!sv.empty() && sv.front() == L' ') sv.remove_prefix(1);
-        while (!sv.empty() && sv.back() == L' ') sv.remove_suffix(1);
-        return std::wstring(sv);
+    // In an input dialog the text has the focus, not a button.
+    auto state = [&](int btn) {
+        return ButtonState{ .is_default = default_btn == btn, .focused = !is_input && focused_btn == btn };
     };
-
+    float ok_w = button_width(cv, ok_label);
     if (cancel_label.empty()) {
-        std::wstring ok_txt = L"{ " + trim_lbl(ok_label) + L" }";
-        float bw = cv.measure_text_width(ok_txt, FontRole::Main) + 16.0f * s;
-        ok_rect = { std::round(btn_row.x + (btn_row.w - bw) * 0.5f), btn_row.y, bw, btn_row.h };
+        ok_rect = { std::round(btn_row.x + (btn_row.w - ok_w) * 0.5f), btn_row.y, ok_w, btn_row.h };
         cancel_rect = {};
-        cv.text(ok_rect, ok_txt, t.match_fg, FontRole::Main, Align::Center);
+        draw_button(cv, ok_rect, ok_label, { .is_default = true, .focused = !is_input });
     } else {
-        std::wstring ok_txt = (focused_btn == 0 ? L"{ " : L"[ ") + trim_lbl(ok_label) + (focused_btn == 0 ? L" }" : L" ]");
-        std::wstring cn_txt = (focused_btn == 1 ? L"{ " : L"[ ") + trim_lbl(cancel_label) + (focused_btn == 1 ? L" }" : L" ]");
-        float ok_w = cv.measure_text_width(ok_txt, FontRole::Main) + 16.0f * s;
-        float cn_w = cv.measure_text_width(cn_txt, FontRole::Main) + 16.0f * s;
+        float cn_w = button_width(cv, cancel_label);
         float gap = std::round(14.0f * s);
-        float tot = ok_w + cn_w + gap;
-        float bx = std::round(btn_row.x + (btn_row.w - tot) * 0.5f);
-
+        float bx = std::round(btn_row.x + (btn_row.w - (ok_w + cn_w + gap)) * 0.5f);
         ok_rect     = { bx, btn_row.y, ok_w, btn_row.h };
         cancel_rect = { bx + ok_w + gap, btn_row.y, cn_w, btn_row.h };
-
-        cv.text(ok_rect, ok_txt, focused_btn == 0 ? t.match_fg : t.item_fg, FontRole::Main, Align::Center);
-        cv.text(cancel_rect, cn_txt, focused_btn == 1 ? t.match_fg : t.item_fg, FontRole::Main, Align::Center);
+        draw_button(cv, ok_rect, ok_label, state(0));
+        draw_button(cv, cancel_rect, cancel_label, state(1));
     }
+    if (warning) cv.set_colors(window_theme);
 }
 
 SplitPane SplitPane::horizontal(const Rect& area, float ratio, float gap) {

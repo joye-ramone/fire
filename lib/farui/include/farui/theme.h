@@ -68,6 +68,39 @@ struct Theme {
         return t;
     }
 
+    // Colors of control states. They follow from the colors above, so a theme
+    // (or a fire.ini) that sets only those still gets matching controls.
+    uint32_t focus_bg()    const { return sel_bg; } // focused button, checkbox mark, radio mark
+    uint32_t focus_fg()    const { return sel_fg; }
+    uint32_t disabled_fg() const { return mix(item_dim_fg, bg, 0.35f); }
+
+    // White on red, for dialogs that ask about something destructive.
+    Theme warning() const {
+        Theme t = *this;
+        t.bg          = 0x800000;
+        t.border      = 0xFFFFFF;
+        t.title_fg    = 0xFFFFFF;
+        t.item_fg     = 0xFFFFFF;
+        t.item_dim_fg = 0xD8A0A0;
+        t.hint_fg     = 0xFFFFFF;
+        t.prompt_fg   = 0xFFFFFF;
+        t.match_fg    = 0xFFFF55;
+        t.sel_bg      = 0xC0C0C0;
+        t.sel_fg      = 0x000000;
+        return t;
+    }
+
+    // a with `amount` (0..1) of b in it.
+    static uint32_t mix(uint32_t a, uint32_t b, float amount) {
+        uint32_t out = 0;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            float ca = static_cast<float>((a >> shift) & 0xFF);
+            float cb = static_cast<float>((b >> shift) & 0xFF);
+            out |= static_cast<uint32_t>(ca + (cb - ca) * amount + 0.5f) << shift;
+        }
+        return out;
+    }
+
     // Returns a muted gray variant for unfocused WindowMode::App windows.
     Theme dimmed() const {
         auto to_gray = [](uint32_t c, float scale) -> uint32_t {
