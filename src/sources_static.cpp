@@ -189,6 +189,7 @@ void add_system_actions(std::vector<Item>& out, const AppConfig& config) {
         { L"System: Empty Recycle Bin",   L"sys:emptybin",  L"trash garbage bin clean delete empty clear", nullptr },
         { L"Fire: Start on Login",        L"fire:autostart",    L"autostart boot startup login autorun", nullptr },
         { L"Fire: Settings",              L"fire:settings_ui",  L"fire config options theme hotkey dialog preferences settings", nullptr },
+        { L"Fire: Check for Updates",     L"fire:check_updates", L"fire update upgrade new version release github", L"Ask github.com for a newer version of Fire" },
         { L"Fire: Open Quick Notes",      L"fire:open_notes",   L"fire notes markdown notepad journal", nullptr },
         { L"Fire: Quick Note",            L"fire:prompt_note",  L"fire note append markdown journal", L"fire:note <note>   (append timestamped line to fire_notes.md)" },
         { L"Fire: Countdown Timer",       L"fire:prompt_timer", L"fire timer countdown alarm minutes seconds", L"fire:timer <sec|min|hr> [label]   (e.g. 30s, 5m, 1h tea)" },

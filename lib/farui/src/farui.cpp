@@ -123,6 +123,33 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     info_win_.create(hinst, info_cls.c_str(), L"SysInfo", WindowMode::SidePanel,
                      280, 420, std::move(info_ev), main_win_.hwnd());
 
+    WindowEvents notice_ev;
+    notice_ev.on_paint = [this](Canvas& cv, const Rect& r) { paint_notice(cv, r); };
+    notice_ev.on_mouse_move = [this](int x, int y) {
+        float fx = static_cast<float>(x), fy = static_cast<float>(y);
+        bool on_button = notice_button_rect_.contains(fx, fy);
+        bool on_close = notice_close_rect_.contains(fx, fy);
+        SetCursor(LoadCursorW(nullptr, (on_button || on_close) ? IDC_HAND : IDC_ARROW));
+        if (on_button != hovered_notice_button_ || on_close != hovered_notice_close_) {
+            hovered_notice_button_ = on_button;
+            hovered_notice_close_ = on_close;
+            notice_win_.invalidate();
+        }
+    };
+    notice_ev.on_mouse_leave = [this]() {
+        hovered_notice_button_ = hovered_notice_close_ = false;
+        notice_win_.invalidate();
+    };
+    notice_ev.on_mouse_down = [this](int x, int y, bool right_btn, bool) {
+        float fx = static_cast<float>(x), fy = static_cast<float>(y);
+        if (right_btn || !cb_.on_notice_click) return;
+        if (notice_close_rect_.contains(fx, fy)) cb_.on_notice_click(false);
+        else if (notice_button_rect_.contains(fx, fy)) cb_.on_notice_click(true);
+    };
+    std::wstring notice_cls = std::wstring(class_name) + L"_Notice";
+    notice_win_.create(hinst, notice_cls.c_str(), L"Notice", WindowMode::SidePanel,
+                       420, 72, std::move(notice_ev), main_win_.hwnd());
+
     return true;
 }
 
@@ -133,10 +160,12 @@ void PopupWindow::configure(const Theme& theme, int width, int max_visible) {
     main_win_.set_theme(theme_);
     help_win_.set_theme(theme_);
     info_win_.set_theme(theme_);
+    notice_win_.set_theme(theme_);
     if (is_visible()) {
         update_main_size();
         update_help_panel();
         update_info_panel();
+        update_notice_panel();
         main_win_.invalidate();
     }
 }
@@ -145,6 +174,7 @@ void PopupWindow::set_topmost(bool topmost) {
     main_win_.set_topmost(topmost);
     help_win_.set_topmost(topmost);
     info_win_.set_topmost(topmost);
+    notice_win_.set_topmost(topmost);
 }
 
 void PopupWindow::compute_metrics(int& out_w, int& out_h) const {
@@ -176,6 +206,7 @@ void PopupWindow::show_centered(const ViewModel& vm) {
     if (main_win_.hwnd()) SetTimer(main_win_.hwnd(), kTimerCursorBlink, get_blink_ms(), nullptr);
     update_help_panel();
     update_info_panel();
+    update_notice_panel();
     help_win_.invalidate();
     info_win_.invalidate();
 }
@@ -184,6 +215,7 @@ void PopupWindow::hide() {
     if (main_win_.hwnd()) KillTimer(main_win_.hwnd(), kTimerCursorBlink);
     help_win_.hide();
     info_win_.hide();
+    notice_win_.hide();
     main_win_.hide();
 }
 
@@ -194,6 +226,7 @@ void PopupWindow::update_view(const ViewModel& vm) {
                         (vm.hotkeys_title != vm_.hotkeys_title);
     bool info_changed = (vm.show_sysinfo != vm_.show_sysinfo) ||
                         (vm.sysinfo_rows.size() != vm_.sysinfo_rows.size());
+    bool notice_changed = !(vm.notice == vm_.notice);
     vm_ = vm;
     if (query_changed && is_visible() && main_win_.hwnd()) {
         cursor_on_ = true;
@@ -208,6 +241,7 @@ void PopupWindow::update_view(const ViewModel& vm) {
         update_info_panel();
         if (info_win_.is_visible()) info_win_.invalidate();
     }
+    if (notice_changed) update_notice_panel();
     main_win_.invalidate();
 }
 
@@ -290,6 +324,38 @@ void PopupWindow::update_info_panel() {
     info_win_.set_bounds(ix, iy, iw, ih, true, false);
 }
 
+// Above the window, its right end at the window's: there it covers neither the list nor the panels.
+void PopupWindow::update_notice_panel() {
+    float s = notice_win_.dpi_scale();
+    Canvas& cv = notice_win_.canvas();
+    if (!is_visible() || vm_.notice.text.empty() || !cv.ensure_target(notice_win_.hwnd(), theme_, s)) {
+        notice_win_.hide();
+        return;
+    }
+    hovered_notice_button_ = hovered_notice_close_ = false;
+    float b2 = std::round((theme_.font_size * 0.65f) * s) + 0.5f + std::round(3.0f * s);
+    float content_w = cv.measure_text_width(vm_.notice.text, FontRole::Main);
+    if (!vm_.notice.button.empty()) {
+        content_w += cv.measure_text_width(L"[ " + vm_.notice.button + L" ]", FontRole::Main) + 32.0f * s;
+    }
+    int min_w = static_cast<int>(std::round(260.0f * s));
+    int w = static_cast<int>(std::round((b2 + 15.0f * s) * 2.0f + content_w));
+    w = std::clamp(w, min_w, std::max(min_w, main_win_.width()));
+    int h = static_cast<int>(std::round((b2 + 5.0f * s) * 2.0f + (theme_.font_size + 9.0f) * s));
+
+    RECT main_rc{};
+    GetWindowRect(main_win_.hwnd(), &main_rc);
+    int x = main_rc.right - w;
+    int y = main_rc.top - h - static_cast<int>(std::round(8.0f * s));
+    HMONITOR mon = MonitorFromWindow(main_win_.hwnd(), MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(mon, &mi) && y < mi.rcWork.top) y = mi.rcWork.top;
+
+    notice_win_.set_bounds(x, y, w, h, true, false);
+    notice_win_.invalidate();
+}
+
 void PopupWindow::paint_main(Canvas& cv, const Rect& bounds) {
     float s = cv.dpi_scale();
     const std::wstring* badge = &vm_.left_badge;
@@ -358,6 +424,21 @@ void PopupWindow::paint_info(Canvas& cv, const Rect& bounds) {
     float s = cv.dpi_scale();
     auto box = cv.double_box(bounds, vm_.sysinfo_title);
     draw_key_value_list(cv, box.inner.inset(7.0f * s, 7.0f * s), vm_.sysinfo_rows);
+}
+
+void PopupWindow::paint_notice(Canvas& cv, const Rect& bounds) {
+    float s = cv.dpi_scale();
+    auto box = cv.double_box(bounds, {}, {}, true, hovered_notice_close_);
+    notice_close_rect_ = box.close_rect;
+    Rect row = box.inner.inset(12.0f * s, 4.0f * s);
+    notice_button_rect_ = {};
+    if (!vm_.notice.button.empty()) {
+        std::wstring label = L"[ " + vm_.notice.button + L" ]";
+        notice_button_rect_ = row.split_right(cv.measure_text_width(label, FontRole::Main) + 16.0f * s, 14.0f * s);
+        if (hovered_notice_button_) cv.fill_rect(notice_button_rect_, theme_.sel_bg);
+        cv.text(notice_button_rect_, label, theme_.match_fg, FontRole::Main, Align::Center);
+    }
+    cv.text(row, vm_.notice.text, vm_.notice.is_error ? 0xFF5555 : theme_.item_fg, FontRole::Main, Align::Left, true);
 }
 
 } // namespace farui

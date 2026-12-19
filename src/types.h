@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -171,6 +172,7 @@ struct AppConfig {
     bool         show_selected_icon = true;
     bool         always_on_top     = true;
     bool         enable_tab_prefixes = true;
+    std::optional<bool> check_updates; // look for a new version once a day; not set: ask
     int          everything_max    = 200;
     int          everything_min_len = 2;
     int          volume_step       = 5;

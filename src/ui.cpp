@@ -45,6 +45,7 @@ constexpr UINT kCmdTrayConfig    = 2003;
 constexpr UINT kCmdTrayReload    = 2004;
 constexpr UINT kCmdTrayAutostart = 2005;
 constexpr UINT kCmdTrayExit      = 2006;
+constexpr UINT kCmdTrayUpdates   = 2007;
 
 const wchar_t* tab_label(ScopeFilter scope) {
     switch (scope) {
@@ -377,24 +378,9 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
     };
     cb.on_close = [this]() { hide_popup(); };
     cb.on_modal_click = [this](bool ok) {
-        if (!confirm_dialog_.open) return;
-        std::wstring text = confirm_dialog_.input_text;
-        auto cb_ok = std::move(modal_on_ok_);
-        modal_on_ok_ = nullptr;
-        confirm_dialog_.open = false;
-        confirm_dialog_.is_input = false;
-        if (ok) {
-            if (cb_ok) {
-                cb_ok(text);
-            } else {
-                Item it = pending_confirm_item_;
-                bool ctrl = pending_confirm_ctrl_;
-                execute_confirmed_item(it, ctrl);
-            }
-        } else {
-            sync_view();
-        }
+        if (confirm_dialog_.open) close_modal(ok);
     };
+    cb.on_notice_click = [this](bool button) { on_notice_click(button); };
     cb.on_message = [this](UINT msg, WPARAM wp, LPARAM lp, LRESULT& out) {
         return on_window_message(msg, wp, lp, out);
     };
@@ -495,6 +481,7 @@ void LauncherWindow::reload_all() {
     start_async_index();
     rebuild_matches();
     if (is_visible()) sync_view();
+    check_updates_if_due(); // the setting may be a new one
 }
 
 void LauncherWindow::start_async_index() {
@@ -678,6 +665,7 @@ void LauncherWindow::show_tray_menu() {
     AppendMenuW(menu, MF_STRING, kCmdTrayReload,   L"Reload Index (F11)");
     UINT auto_flags = MF_STRING | (is_autostart_enabled() ? MF_CHECKED : MF_UNCHECKED);
     AppendMenuW(menu, auto_flags, kCmdTrayAutostart, L"Start with Windows");
+    AppendMenuW(menu, MF_STRING, kCmdTrayUpdates,  L"Check for Updates");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdTrayExit,     L"Exit");
 
@@ -693,6 +681,7 @@ void LauncherWindow::show_tray_menu() {
         case kCmdTrayConfig:    open_config(); break;
         case kCmdTrayReload:    reload_all(); break;
         case kCmdTrayAutostart: toggle_autostart(); break;
+        case kCmdTrayUpdates:   show_popup(); check_for_updates(); break;
         case kCmdTrayExit:      PostQuitMessage(0); break;
     }
 }
@@ -713,7 +702,7 @@ void LauncherWindow::show_popup() {
     last_status_item_ = nullptr;
     current_icon_ptr_ = nullptr;
     current_icon_id_ = 0;
-    confirm_dialog_.open = false;
+    drop_modal();
 
     nav_stack_.clear();
     query_.clear();
@@ -1120,6 +1109,7 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         }
     }
     vm.modal = confirm_dialog_;
+    vm.notice = notice_;
     return vm;
 }
 
@@ -1787,6 +1777,46 @@ void LauncherWindow::record_calc_history(const std::wstring& expr, const std::ws
     save_mode_history(get_modes_history_path(), mode_history_);
 }
 
+// A dialog with one or two buttons. The caller sets what they do: modal_on_ok_, modal_on_no_.
+void LauncherWindow::open_modal(std::wstring title, std::wstring message, std::wstring ok_label,
+                                std::wstring cancel_label) {
+    drop_modal();
+    confirm_dialog_.open = true;
+    confirm_dialog_.title = std::move(title);
+    confirm_dialog_.message = std::move(message);
+    confirm_dialog_.ok_label = std::move(ok_label);
+    confirm_dialog_.cancel_label = std::move(cancel_label);
+    confirm_dialog_.focused_btn = 0;
+}
+
+// Closes the dialog and forgets what its buttons do.
+void LauncherWindow::drop_modal() {
+    confirm_dialog_.open = false;
+    confirm_dialog_.is_input = false;
+    modal_on_ok_ = nullptr;
+    modal_on_no_ = nullptr;
+    modal_takes_letters_ = true;
+    update_waited_for_ = false;
+}
+
+// Closes the dialog with one of its buttons.
+void LauncherWindow::close_modal(bool ok) {
+    std::wstring text = confirm_dialog_.input_text;
+    auto on_ok = std::move(modal_on_ok_);
+    auto on_no = std::move(modal_on_no_);
+    drop_modal();
+    if (ok && on_ok) {
+        on_ok(text);
+    } else if (ok) {
+        Item it = pending_confirm_item_;
+        bool ctrl = pending_confirm_ctrl_;
+        execute_confirmed_item(it, ctrl);
+    } else {
+        if (on_no) on_no();
+        sync_view();
+    }
+}
+
 void LauncherWindow::on_char(wchar_t ch) {
     if (confirm_dialog_.open) {
         if (confirm_dialog_.is_input && ch >= 32 && ch != 127) {
@@ -1807,9 +1837,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
     if (confirm_dialog_.open) {
         if (confirm_dialog_.is_input) {
             if (vk == VK_ESCAPE) {
-                confirm_dialog_.open = false;
-                confirm_dialog_.is_input = false;
-                modal_on_ok_ = nullptr;
+                drop_modal();
                 sync_view();
             } else if (vk == VK_BACK) {
                 if (!confirm_dialog_.input_text.empty()) {
@@ -1817,50 +1845,20 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                     sync_view();
                 }
             } else if (vk == VK_RETURN) {
-                std::wstring text = confirm_dialog_.input_text;
-                auto cb_ok = std::move(modal_on_ok_);
-                modal_on_ok_ = nullptr;
-                confirm_dialog_.open = false;
-                confirm_dialog_.is_input = false;
-                if (cb_ok) cb_ok(text);
-                else sync_view();
+                close_modal(true);
             }
             return;
         }
         if (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_TAB) {
             confirm_dialog_.focused_btn ^= 1;
             sync_view();
-        } else if (vk == 'Y') {
-            auto cb_ok = std::move(modal_on_ok_);
-            modal_on_ok_ = nullptr;
-            confirm_dialog_.open = false;
-            if (cb_ok) {
-                cb_ok(L"");
-            } else {
-                Item it = pending_confirm_item_;
-                bool cm = pending_confirm_ctrl_;
-                execute_confirmed_item(it, cm);
-            }
-        } else if (vk == 'N' || vk == VK_ESCAPE) {
-            modal_on_ok_ = nullptr;
-            confirm_dialog_.open = false;
+        } else if (vk == VK_ESCAPE) {
+            drop_modal();
             sync_view();
         } else if (vk == VK_RETURN) {
-            bool ok = (confirm_dialog_.focused_btn == 0);
-            auto cb_ok = std::move(modal_on_ok_);
-            modal_on_ok_ = nullptr;
-            confirm_dialog_.open = false;
-            if (ok) {
-                if (cb_ok) {
-                    cb_ok(L"");
-                } else {
-                    Item it = pending_confirm_item_;
-                    bool cm = pending_confirm_ctrl_;
-                    execute_confirmed_item(it, cm);
-                }
-            } else {
-                sync_view();
-            }
+            close_modal(confirm_dialog_.focused_btn == 0);
+        } else if ((vk == 'Y' || vk == 'N') && modal_takes_letters_) {
+            close_modal(vk == 'Y');
         }
         return;
     }
@@ -2431,6 +2429,11 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
             return true;
         }
 
+        case kMsgUpdate:
+            on_update();
+            out = 0;
+            return true;
+
         case kMsgTray:
             if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_LBUTTONDBLCLK) toggle_popup();
             else if (LOWORD(lp) == WM_RBUTTONUP) show_tray_menu();
@@ -2486,6 +2489,11 @@ bool LauncherWindow::on_window_message(UINT msg, WPARAM wp, LPARAM lp, LRESULT& 
                     quick_view_.reposition_beside(hwnd());
                     quick_view_.set_file(pending_qv_path_);
                 }
+                out = 0;
+                return true;
+            }
+            if (wp == kTimerUpdates) {
+                check_updates_if_due();
                 out = 0;
                 return true;
             }

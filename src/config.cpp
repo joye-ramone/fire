@@ -341,6 +341,8 @@ AppConfig load_config(const std::wstring& path) {
                 cfg.always_on_top = parse_bool(val, cfg.always_on_top);
             } else if (lk == L"enable_tab_prefixes") {
                 cfg.enable_tab_prefixes = parse_bool(val, cfg.enable_tab_prefixes);
+            } else if (lk == L"check_updates") {
+                cfg.check_updates = parse_bool(val, false);
             } else if (lk == L"everything_max") {
                 try { cfg.everything_max = std::clamp(std::stoi(val), 5, 2000); } catch (...) {}
             } else if (lk == L"everything_min_len") {

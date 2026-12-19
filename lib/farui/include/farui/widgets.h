@@ -94,7 +94,7 @@ struct ModalDialog {
     bool         open = false;
     bool         is_input = false; // if true, shows editable text input box
     std::wstring title = L" CONFIRM ";
-    std::wstring message;
+    std::wstring message;      // several lines (\n) are set smaller, left-aligned and wrapped
     std::wstring input_text;
     std::wstring ok_label = L" OK ";
     std::wstring cancel_label; // empty -> single-button Alert

@@ -295,6 +295,31 @@ void draw_radio(Canvas& cv, const Rect& area, bool selected,
     cv.text_highlighted(area, text, hl, focused ? t.sel_fg : t.item_fg, t.match_fg, FontRole::Main);
 }
 
+// Breaks text into lines at '\n' and, where a line is too wide, between words.
+static std::vector<std::wstring> wrap_lines(Canvas& cv, std::wstring_view text, float width, FontRole role) {
+    std::vector<std::wstring> lines;
+    for (size_t pos = 0; pos <= text.size();) {
+        size_t end = std::min(text.find(L'\n', pos), text.size());
+        std::wstring_view rest = text.substr(pos, end - pos);
+        std::wstring line;
+        while (!rest.empty()) {
+            size_t sp = std::min(rest.find(L' '), rest.size());
+            std::wstring word(rest.substr(0, sp));
+            std::wstring longer = line.empty() ? word : line + L" " + word;
+            if (!line.empty() && cv.measure_text_width(longer, role) > width) {
+                lines.push_back(std::move(line));
+                line = std::move(word);
+            } else {
+                line = std::move(longer);
+            }
+            rest.remove_prefix(std::min(sp + 1, rest.size()));
+        }
+        lines.push_back(std::move(line));
+        pos = end + 1;
+    }
+    return lines;
+}
+
 void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
     if (!open) return;
     const auto& t = cv.theme();
@@ -303,8 +328,16 @@ void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
     // Dim backdrop
     cv.fill_rect(window_bounds, 0x000000, 0.65f);
 
-    float dw = std::min(window_bounds.w - 40.0f * s, std::round((is_input ? 540.0f : 460.0f) * s));
+    bool several = !is_input && message.find(L'\n') != std::wstring::npos;
+    float dw = std::min(window_bounds.w - 40.0f * s, std::round((several ? 660.0f : (is_input ? 540.0f : 460.0f)) * s));
     float dh = std::round((is_input ? 176.0f : 138.0f) * s);
+    std::vector<std::wstring> lines;
+    float line_h = std::round((t.font_size + 3.0f) * s);
+    if (several) {
+        float frame = std::round((t.font_size * 0.65f + 5.0f) * s) * 2.0f;
+        lines = wrap_lines(cv, message, dw - frame - 20.0f * s, FontRole::Small);
+        dh = std::min(window_bounds.h, std::round(frame + 56.0f * s + lines.size() * line_h));
+    }
     Rect dlg{
         std::round(window_bounds.x + (window_bounds.w - dw) * 0.5f),
         std::round(window_bounds.y + (window_bounds.h - dh) * 0.5f),
@@ -326,6 +359,10 @@ void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
         cv.fill_rect(inp_rc, t.input_bg);
         cv.stroke_rect(inp_rc, t.prompt_fg, 1.0f);
         cv.text(inp_rc.inset(8.0f * s, 0.0f), input_text + L"_", t.input_fg, FontRole::Main, Align::Left, true);
+    } else if (several) {
+        for (const auto& line : lines) {
+            cv.text(inner.split_top(line_h), line, t.item_fg, FontRole::Small, Align::Left, true);
+        }
     } else {
         cv.text(inner, message, t.item_fg, FontRole::Main, Align::Center, true);
     }

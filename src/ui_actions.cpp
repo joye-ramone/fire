@@ -877,6 +877,10 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
         open_settings_dialog();
         return;
     }
+    if (item->target == L"fire:check_updates") {
+        check_for_updates();
+        return;
+    }
     if (item->target == L"fire:tetris") {
         open_tetris();
         return;

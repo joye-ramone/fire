@@ -3,6 +3,7 @@
 #include "console_window.h"
 #include "file_viewer.h"
 #include "farui/farui.h"
+#include "ghupdate/update.h"
 #include "history.h"
 #include "settings_dialog.h"
 #include "sources.h"
@@ -61,6 +62,8 @@ public:
     void open_config();
     void open_settings_dialog();
     void open_tetris();
+    void start_updates();
+    bool restart_wanted() const { return restart_; }
     void register_global_hotkey();
     void unregister_global_hotkey();
 
@@ -101,6 +104,20 @@ private:
     void add_tray_icon();
     void remove_tray_icon();
     void show_tray_menu();
+    void open_modal(std::wstring title, std::wstring message, std::wstring ok_label, std::wstring cancel_label);
+    void close_modal(bool ok);
+    void drop_modal();
+
+    // Newer versions of Fire (ui_updates.cpp)
+    void check_for_updates();
+    void on_update();
+    void check_updates_if_due();
+    void show_update_waiting();
+    void show_update_result();
+    void set_notice(std::wstring text, std::wstring button, bool is_error = false);
+    void on_notice_click(bool button);
+    void accept_update(bool from_notice);
+    void restart();
 
     farui::PopupWindow win_;
     bool               hotkey_registered_ = false;
@@ -223,6 +240,15 @@ private:
     Item               pending_confirm_item_;
     bool               pending_confirm_ctrl_ = false;
     std::function<void(const std::wstring&)> modal_on_ok_;
+    std::function<void()>                    modal_on_no_; // its other button, not Esc
+    bool               modal_takes_letters_ = true;        // Y and N answer it
+
+    std::unique_ptr<ghupdate::Updater> updater_;
+    farui::Notice      notice_;
+    bool               update_waited_for_ = false; // the open dialog waits for updater_
+    bool               updating_ = false;          // updater_ installs, it does not only look
+    bool               update_tried_ = false;      // what it said last was about installing
+    bool               restart_ = false;
 
     HINSTANCE          hinst_ = nullptr;
     TetrisWindow       tetris_;
@@ -238,5 +264,7 @@ private:
 // Shared UI helpers used by ui.cpp and ui_actions.cpp
 farui::Theme to_farui_theme(const AppConfig& cfg);
 inline constexpr UINT kTimerCountdownId = 102;
+inline constexpr UINT kTimerUpdates = 107;
+inline constexpr UINT kMsgUpdate = WM_APP + 20;
 
 } // namespace fire

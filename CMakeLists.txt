@@ -71,11 +71,13 @@ add_executable(fire WIN32
     src/launcher.cpp
     src/ui.cpp
     src/ui_actions.cpp
+    src/ui_updates.cpp
+    third_party/ghupdate/update.cpp # vendored, unmodified; see its VERSION.txt
     src/fire.rc
 )
 
-# version.h, for the sources and the resource compiler.
-target_include_directories(fire PRIVATE ${CMAKE_BINARY_DIR}/generated)
+# version.h, for the sources and the resource compiler; ghupdate/update.h.
+target_include_directories(fire PRIVATE ${CMAKE_BINARY_DIR}/generated third_party)
 
 if(MSVC)
     target_compile_options(fire PRIVATE /W4 /utf-8 /EHsc)

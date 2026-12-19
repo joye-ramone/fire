@@ -22,6 +22,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 - **`lib/farui/`** — Standalone reusable Far Manager–style Win32 + Direct2D/DirectWrite UI component library (`Rect`, `Theme`, `Canvas`, `Window` [`Popup` / `SidePanel` / resizable `App`], `TextInput`, `TabBar`, `ListView`, `TableView`, `KeyValueList`, `StatusBar`, `ModalDialog`, `SplitPane`, `PopupWindow`). Zero external dependencies.
 - **`src/`** — Fire launcher engine: config, multi-word + 1-typo fuzzy matcher, persistent frecency & clipboard history, async non-blocking sources, Core Audio controls, Window Tiling, calculator/converter, and Win32 execution.
+- **`third_party/ghupdate`** — Finds, downloads and installs a release from GitHub (unmodified, MIT licence).
 
 ## Sources & Features
 
@@ -78,6 +79,16 @@ All features in Fire map cleanly to one of three orthogonal layers:
 - `Ctrl + H` / `Ctrl + I` — Toggle left `HOTKEYS` / right `SYSINFO` panels
 - `Ctrl + V` / `Shift + Insert` — Paste clipboard (replaces query; `Ctrl + Shift + V` appends)
 - `F11` — Reload config & index · `Esc` — Back / Clear / Hide
+
+## Updates
+
+Fire can look for a new version of itself on GitHub. When it starts it asks once whether to do that every day; **Daily Update Check** in the `F12` settings, or `check_updates` in `fire.ini`, changes it later. `Fire: Check for Updates` in the list and **Check for Updates** in the tray menu look at any time, whatever the setting.
+
+- When the daily check finds a new version, a line above the right end of Fire's window says so. It takes no keys, and its cross puts it away until the next day's check. Nothing is shown while Fire is hidden.
+- **Update** downloads the new `fire.exe`, compares it with the checksum GitHub has for it and puts it in the old one's place. **Restart Fire** then starts it. Nothing is installed without that button, and `fire.ini` is not touched. The old file stays as `fire.exe.old` until the new version has started.
+- Where Fire's folder cannot be written to (below `Program Files`, for example) the button opens the release's page instead.
+- A check sends nothing but the request itself: GitHub sees the computer's address and the name `fire`.
+- `fire.exe` is not signed. What protects an update is HTTPS and the checksum, both GitHub's; they do not help if the GitHub account itself is taken over.
 
 ---
 

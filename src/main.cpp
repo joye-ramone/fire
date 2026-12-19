@@ -25,23 +25,39 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-    fire::LauncherWindow app;
-    if (!app.create(hinst, fire::get_config_path())) {
-        CoUninitialize();
-        if (mutex) CloseHandle(mutex);
-        return 1;
-    }
+    bool created = false;
+    bool restart = false;
+    {
+        fire::LauncherWindow app;
+        created = app.create(hinst, fire::get_config_path());
+        if (created) {
+            // Show immediately on launch so the user sees it right away.
+            app.show_popup();
+            app.start_updates();
 
-    // Show immediately on launch so the user sees it right away.
-    app.show_popup();
-
-    MSG msg{};
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+            MSG msg{};
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            restart = app.restart_wanted();
+        }
     }
 
     CoUninitialize();
     if (mutex) CloseHandle(mutex);
-    return 0;
+
+    // After an update the new fire.exe is in this one's place. It starts only now, when
+    // this one has given up its window, its hotkey and the mutex.
+    wchar_t exe[MAX_PATH]{};
+    if (restart && GetModuleFileNameW(nullptr, exe, MAX_PATH) < MAX_PATH) {
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exe, nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+    return created ? 0 : 1;
 }

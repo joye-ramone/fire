@@ -45,6 +45,7 @@ private:
     std::function<void()> on_saved_;
     std::function<void()> on_edit_ini_;
     bool                  created_ = false;
+    bool                  initial_check_updates_ = false;
 
     int                    theme_preset_ = 0; // 0=far-black, 1=far-navy, 2=amber, 3=green
     int                    initial_theme_preset_ = 0;

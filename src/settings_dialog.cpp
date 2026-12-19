@@ -107,7 +107,9 @@ void SettingsDialog::open(HINSTANCE hinst,
         { L"Selected Item Icon",     L"show_selected_icon", 14, cfg.show_selected_icon, {} },
         { L"Always On Top",          L"always_on_top",      0, cfg.always_on_top,     {} },
         { L"Quick Tab Prefixes",     L"enable_tab_prefixes", 0, cfg.enable_tab_prefixes, {} },
+        { L"Daily Update Check",     L"check_updates",      6, cfg.check_updates.value_or(false), {} },
     };
+    initial_check_updates_ = cfg.check_updates.value_or(false);
     focus_idx_ = 0;
 
     if (!created_) {
@@ -266,6 +268,8 @@ void SettingsDialog::save_and_close() {
     }
 
     for (const auto& c : checks_) {
+        // Left as it was, it is no answer to the question Fire asks about it.
+        if (c.ini_key == L"check_updates" && c.value == initial_check_updates_) continue;
         updates.push_back({ L"general", c.ini_key, c.value ? L"true" : L"false" });
     }
 

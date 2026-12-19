@@ -13,6 +13,14 @@
 
 namespace farui {
 
+// A line above the right end of the window, with one button and a cross. It takes no keys.
+struct Notice {
+    std::wstring text;   // empty: no notice
+    std::wstring button; // empty: no button
+    bool         is_error = false;
+    bool operator==(const Notice&) const = default;
+};
+
 struct ViewModel {
     std::wstring             title;         // centered top border cutout
     std::wstring             left_badge;    // optional top-left border cutout (e.g. " v0.7.0 ")
@@ -43,6 +51,7 @@ struct ViewModel {
     const IconPixels*        preview_icon = nullptr; // optional 32x32 BGRA icon
     uint64_t                 preview_icon_id = 0;    // changes when icon bitmap changes
     ModalDialog              modal;                  // optional confirmation/alert overlay
+    Notice                   notice;                 // optional line above the window
 };
 
 struct Callbacks {
@@ -52,6 +61,7 @@ struct Callbacks {
     std::function<void(int, bool, bool)>                on_row_click; // (row_in_view, right_btn, ctrl)
     std::function<void(int)>                            on_row_hover; // (row_in_view)
     std::function<void(bool)>                           on_modal_click; // true = OK, false = Cancel
+    std::function<void(bool)>                           on_notice_click; // true = its button, false = its cross
     std::function<void(int)>                            on_wheel;
     std::function<void()>                               on_focus_lost;
     std::function<void()>                               on_close;
@@ -83,14 +93,17 @@ private:
     void update_main_size();
     void update_help_panel();
     void update_info_panel();
+    void update_notice_panel();
 
     void paint_main(Canvas& cv, const Rect& bounds);
     void paint_help(Canvas& cv, const Rect& bounds);
     void paint_info(Canvas& cv, const Rect& bounds);
+    void paint_notice(Canvas& cv, const Rect& bounds);
 
     Window    main_win_;
     Window    help_win_;
     Window    info_win_;
+    Window    notice_win_;
     Theme     theme_;
     int       base_width_ = 1040;
     int       max_visible_ = 14;
@@ -106,6 +119,10 @@ private:
     int               hovered_tab_ = -1;
     bool              hovered_close_ = false;
     bool              cursor_on_ = true;
+    Rect              notice_button_rect_{};
+    Rect              notice_close_rect_{};
+    bool              hovered_notice_button_ = false;
+    bool              hovered_notice_close_ = false;
 };
 
 } // namespace farui
