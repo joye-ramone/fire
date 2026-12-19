@@ -16,6 +16,7 @@ namespace farui {
 struct ViewModel {
     std::wstring             title;         // centered top border cutout
     std::wstring             left_badge;    // optional top-left border cutout (e.g. " v0.7.0 ")
+    std::wstring             left_badge_short; // optional, shown instead where left_badge would push the title aside
     std::wstring             prompt = L">"; // left prompt in input bar (e.g. ">", "CMD>")
     std::wstring             query;         // input bar text
     std::wstring             counter;       // right of input bar (e.g. "12/180")

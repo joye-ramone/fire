@@ -4,6 +4,7 @@
 #include "fuzzy.h"
 #include "launcher.h"
 #include "sources.h"
+#include "version.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -69,10 +70,6 @@ const wchar_t* tab_label(ScopeFilter scope) {
     }
     return L"Recent";
 }
-
-#ifndef FIRE_VERSION
-#define FIRE_VERSION L"0.7.0"
-#endif
 
 const wchar_t* scope_title_name(ScopeFilter scope, bool is_shell) {
     if (is_shell) return L"SHELL";
@@ -660,7 +657,7 @@ void LauncherWindow::add_tray_icon() {
     HICON ico = static_cast<HICON>(LoadImageW(
         GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
     nid.hIcon = ico ? ico : LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(nid.szTip, L"Fire v" FIRE_VERSION L" Launcher");
+    wcsncpy_s(nid.szTip, L"Fire v" FIRE_VERSION_TEXT L" Launcher", _TRUNCATE);
     Shell_NotifyIconW(NIM_ADD, &nid);
 }
 
@@ -931,7 +928,9 @@ farui::ViewModel LauncherWindow::build_view_model() const {
         }
     }
 
-    vm.left_badge = std::wstring(L" v") + FIRE_VERSION + L" ";
+    vm.left_badge = L" v" FIRE_VERSION_TEXT L" ";
+    vm.left_badge_short = L" v" + std::to_wstring(FIRE_VERSION_MAJOR) + L"." + std::to_wstring(FIRE_VERSION_MINOR) +
+                          L"." + std::to_wstring(FIRE_VERSION_PATCH) + L" ";
     if (is_shell) {
         vm.prompt = L"?";
     } else if (is_calc) {

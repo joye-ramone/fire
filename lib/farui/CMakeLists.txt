@@ -20,6 +20,10 @@ target_compile_definitions(farui PUBLIC
     NOMINMAX
 )
 
+if(MSVC)
+    target_compile_options(farui PRIVATE /W4 /utf-8 /EHsc)
+endif()
+
 target_link_libraries(farui PUBLIC
     d2d1
     dwrite
@@ -31,4 +35,7 @@ target_link_libraries(farui PUBLIC
 if(FARUI_BUILD_EXAMPLES)
     add_executable(farui_demo WIN32 examples/table_monitor.cpp)
     target_link_libraries(farui_demo PRIVATE farui)
+    if(MSVC)
+        target_compile_options(farui_demo PRIVATE /W4 /utf-8 /EHsc)
+    endif()
 endif()

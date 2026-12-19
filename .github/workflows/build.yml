@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the version comes from the newest v* tag
 
       - name: Setup MSVC x64 environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -34,6 +36,14 @@ jobs:
       - name: Build Fire and farui_demo
         shell: cmd
         run: cmake --build build
+
+      - name: Check that fire.exe carries the tag's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Item out/fire.exe).VersionInfo.ProductVersion
+          "out/fire.exe : $version"
+          if ("v$version" -cne $env:GITHUB_REF_NAME) { throw "out/fire.exe is version '$version', the tag is $env:GITHUB_REF_NAME" }
 
       - name: Package zip
         shell: pwsh

@@ -1,1 +1,35 @@
+// The icon of fire.exe, and the version shown in its Properties.
+#include <winver.h>
+
+#include "version.h"
+
 101 ICON "../assets/fire.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     FIRE_VERSION_MAJOR, FIRE_VERSION_MINOR, FIRE_VERSION_PATCH, FIRE_VERSION_BUILD
+PRODUCTVERSION  FIRE_VERSION_MAJOR, FIRE_VERSION_MINOR, FIRE_VERSION_PATCH, FIRE_VERSION_BUILD
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0" // English (United States), Unicode
+        BEGIN
+            VALUE "FileDescription", "Fire launcher"
+            VALUE "ProductName", "Fire"
+            VALUE "FileVersion", FIRE_VERSION_TEXT
+            VALUE "ProductVersion", FIRE_VERSION_TEXT
+            VALUE "InternalName", "fire"
+            VALUE "OriginalFilename", "fire.exe"
+            VALUE "LegalCopyright", "MIT licence"
+            VALUE "Comments", "https://github.com/joye-ramone/fire"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

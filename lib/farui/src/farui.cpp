@@ -292,7 +292,15 @@ void PopupWindow::update_info_panel() {
 
 void PopupWindow::paint_main(Canvas& cv, const Rect& bounds) {
     float s = cv.dpi_scale();
-    auto box = cv.double_box(bounds, vm_.title, vm_.hints_text, true, hovered_close_, vm_.left_badge);
+    const std::wstring* badge = &vm_.left_badge;
+    if (!vm_.left_badge_short.empty()) {
+        // The same positions as in Canvas::double_box.
+        float b2 = std::round((theme_.font_size * 0.65f) * s) + 0.5f + std::round(3.0f * s);
+        float badge_end = b2 + 20.0f * s + cv.measure_text_width(vm_.left_badge, FontRole::Small);
+        float title_start = (bounds.w - cv.measure_text_width(vm_.title, FontRole::Small)) * 0.5f;
+        if (badge_end > title_start) badge = &vm_.left_badge_short;
+    }
+    auto box = cv.double_box(bounds, vm_.title, vm_.hints_text, true, hovered_close_, *badge);
     close_rect_ = box.close_rect;
 
     Rect body = box.inner;

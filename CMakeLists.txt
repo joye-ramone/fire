@@ -10,7 +10,43 @@ endif()
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(fire VERSION 0.7.0 LANGUAGES CXX)
+project(fire LANGUAGES CXX RC)
+
+# --- Version: what fire.exe's Properties, the window's badge and the tray
+# tooltip show. It comes from git - the newest v* tag, plus the number of
+# commits since it - so a build of a tagged commit is that version and nothing
+# has to be edited for a release. Without git (a source zip) it is the fallback
+# below. -DFIRE_VERSION=1.2.3 overrides.
+# It is worked out when CMake configures, not on every build.
+set(FIRE_VERSION_FALLBACK "0.0.0") # unknown
+if(NOT FIRE_VERSION)
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} describe --tags --match "v[0-9]*" --dirty
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            OUTPUT_VARIABLE FIRE_VERSION
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+    endif()
+endif()
+if(NOT FIRE_VERSION MATCHES "^v?[0-9]+\\.[0-9]+")
+    set(FIRE_VERSION "${FIRE_VERSION_FALLBACK}")
+endif()
+string(REGEX REPLACE "^v" "" FIRE_VERSION_TEXT "${FIRE_VERSION}")
+string(REGEX MATCH "^([0-9]+)\\.([0-9]+)(\\.([0-9]+))?(-([0-9]+)-g[0-9a-f]+)?" _version_parts "${FIRE_VERSION_TEXT}")
+set(FIRE_VERSION_MAJOR "${CMAKE_MATCH_1}")
+set(FIRE_VERSION_MINOR "${CMAKE_MATCH_2}")
+set(FIRE_VERSION_PATCH "${CMAKE_MATCH_4}")
+set(FIRE_VERSION_BUILD "${CMAKE_MATCH_6}") # commits since the tag
+foreach(_part PATCH BUILD)
+    if(FIRE_VERSION_${_part} STREQUAL "")
+        set(FIRE_VERSION_${_part} 0)
+    endif()
+endforeach()
+message(STATUS "fire version: ${FIRE_VERSION_TEXT}")
+configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,7 +74,8 @@ add_executable(fire WIN32
     src/fire.rc
 )
 
-target_compile_definitions(fire PRIVATE FIRE_VERSION=L"${PROJECT_VERSION}")
+# version.h, for the sources and the resource compiler.
+target_include_directories(fire PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 if(MSVC)
     target_compile_options(fire PRIVATE /W4 /utf-8 /EHsc)

@@ -102,9 +102,11 @@ build.bat
   - **`out\fire.exe`** — self-contained executable
   - **`out\fire.ini`** — copied on first build only (preserved across rebuilds)
   - **`build\`** — all intermediate `.obj` / CMake files
-- If you use **Visual Studio 2022** instead of 2026, update the two paths at the top of `build.bat`:
-  - `vcvars64.bat` → `C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat`
-  - `CLANG_BIN` → `C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/Llvm/x64/bin` (or `C:/Program Files/LLVM/bin` for standalone LLVM)
+- `build.bat --no-kill` leaves a running `fire.exe` alone (the build then fails at the link step if that is `out\fire.exe`).
+- Nothing to edit: `build.bat` finds the newest installed Visual Studio (any edition, or Build Tools) with `vswhere` and uses its `clang-cl` and `lld-link`.
+
+### Version
+The version in the file properties, the top-left badge and the tray tooltip comes from git when CMake configures: the newest `v*` tag, plus the commits since it (`0.7.0`, `0.7.0-1-gabcdef`, with `-dirty` for uncommitted changes). Without git it is `0.0.0`, meaning unknown. To set it yourself, configure with `-DFIRE_VERSION=1.2.3`.
 
 ### Manual CMake Build (Clang or MSVC)
 Open an **x64 Native Tools Command Prompt for VS** and run:
