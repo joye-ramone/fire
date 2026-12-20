@@ -529,7 +529,11 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         confirm_dialog_.is_input = true;
         confirm_dialog_.title = L" RENAME ";
         confirm_dialog_.message = L"New name for \"" + old_p.filename().wstring() + L"\":";
-        confirm_dialog_.input_text = old_p.filename().wstring();
+        // The name without the extension is selected: typing replaces that and keeps the extension.
+        std::error_code dir_ec;
+        bool is_dir = std::filesystem::is_directory(old_p, dir_ec);
+        std::wstring name = old_p.filename().wstring();
+        confirm_dialog_.input.set(name, is_dir ? name.size() : old_p.stem().wstring().size());
         confirm_dialog_.ok_label = L" Rename ";
         confirm_dialog_.cancel_label = L" Cancel ";
         confirm_dialog_.set_default(0);
@@ -549,7 +553,7 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         confirm_dialog_.is_input = true;
         confirm_dialog_.title = L" NEW FOLDER ";
         confirm_dialog_.message = L"Create folder inside " + parent_p.wstring() + L":";
-        confirm_dialog_.input_text.clear();
+        confirm_dialog_.input.set(L"");
         confirm_dialog_.ok_label = L" Create ";
         confirm_dialog_.cancel_label = L" Cancel ";
         confirm_dialog_.set_default(0);

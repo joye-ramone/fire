@@ -146,6 +146,10 @@ struct RepoRule {
     int          max_depth = 1; // 1 = direct subfolders; use "path | depth=2" for nested groups
 };
 
+// What fire.ini and the Settings dialog take as a font size.
+inline constexpr int kMinFontSize = 10;
+inline constexpr int kMaxFontSize = 36;
+
 struct AppConfig {
     std::wstring font_name     = L"Consolas";
     float        font_size     = 18.0f;

@@ -1,7 +1,7 @@
 #pragma once
 
+#include "farui/widgets.h"
 #include "farui/window.h"
-#include "farui/theme.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -52,7 +52,7 @@ private:
     static void append_chunk(SharedState& st, uint64_t gen, const std::string& bytes);
     static void on_process_done(SharedState& st, uint64_t gen, uint32_t exit_code);
 
-    void paint(farui::Canvas& cv, const farui::Rect& bounds);
+    void draw(farui::Screen& screen, const farui::Theme& t);
     void on_keydown(WPARAM vk);
     void on_char(wchar_t ch);
     void jump_find_match(int dir);
@@ -60,8 +60,8 @@ private:
     farui::Window win_;
     farui::Theme  theme_;
     bool          created_ = false;
-    farui::Rect   close_rc_{};
-    bool          close_hovered_ = false;
+    farui::Cells  close_area_{};
+    POINT         mouse_ = farui::kNoMouse;
     std::function<void()> on_close_;
 
     std::wstring title_;
@@ -71,14 +71,15 @@ private:
     std::shared_ptr<SharedState> state_;
 
     int  scroll_top_ = 0;
+    farui::ScrollBar scroll_bar_{};
     bool auto_scroll_ = true;
     int  last_view_lines_ = 20;
     bool wrap_lines_ = false;
     bool find_open_ = false;
     std::wstring find_query_;
     int  find_match_line_ = -1;
-    int  saved_w_ = 1160;
-    int  saved_h_ = 700;
+    int  saved_w_ = 0; // of the window when it was closed, in pixels
+    int  saved_h_ = 0;
     std::wstring toast_;
     std::chrono::steady_clock::time_point toast_until_{};
 };

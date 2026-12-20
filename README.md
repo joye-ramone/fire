@@ -20,7 +20,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 ## Architecture
 
-- **`lib/farui/`** — Standalone reusable Far Manager–style Win32 + Direct2D/DirectWrite UI component library (`Rect`, `Theme`, `Canvas`, `Window` [`Popup` / `SidePanel` / resizable `App`], `TextInput`, `TabBar`, `ListView`, `TableView`, `KeyValueList`, `StatusBar`, `ModalDialog`, `SplitPane`, `PopupWindow`). Zero external dependencies.
+- **`lib/farui/`** — Standalone reusable Far Manager–style text UI library for Win32 + Direct2D/DirectWrite. Every window is a `Screen` of characters, as in a console, and is as large as its columns and rows; only images are drawn in pixels. `Window` (`Popup` / `SidePanel` / resizable `App`), `CharWindow` (a window sized by its content), `Form` (dialogs: check boxes, radio buttons, fields, lists, buttons), `TextEdit`, `DropList`, `ScrollBar`, `TabBar`, `ListView`, `TableView`, `TextView`, `KeyValueList`, `StatusBar`, `ModalDialog`, `PopupWindow`, `Theme`. Zero external dependencies.
 - **`src/`** — Fire launcher engine: config, multi-word + 1-typo fuzzy matcher, persistent frecency & clipboard history, async non-blocking sources, Core Audio controls, Window Tiling, calculator/converter, and Win32 execution.
 - **`third_party/ghupdate`** — Finds, downloads and installs a release from GitHub (unmodified, MIT licence).
 
@@ -42,7 +42,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 Plus:
 - **3-Panel Far Cockpit:** Left `HOTKEYS` cheat sheet (`Ctrl+H`) · Center `FIRE` (with top-left version badge, aligned `detail_col` middle column, unified 2-line + 32×32 async icon status bar, context-aware bottom hints, and inline `\...\` compact paths) · Right `SYSINFO` panel (`Ctrl+I` — `Host`, `User`, live `CPU`/`RAM`/`Commit` bars, `Procs`, `Disk` free, `Display`, `Uptime`, `Clock`, `Audio`/`Mic`, `Layout`, `Fire` RAM, `Battery`, `Timer`; 0% CPU when hidden).
 - **Far-Style File & Action Colors (`[colors]`):** Color-code real files and folders by glob mask with explicit `file:` / `folder:` / `any:` scopes in `fire.ini` (e.g. `*.exe;*.msi = 55FF55`, `*.ps1;*.bat;*.ahk = FF6666`, `folder: _*;.* = 888888`), plus built-in semantic colors (red for destructive actions, amber for Admin elevation, bright green for primary/Fire actions, yellow for `<Menu>` submenus).
-- **Interactive Settings Dialog (`F12` / `Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, live TrueType monospace **Main Font & Size** picker, and 2-column checkboxes (`Sources` on the left, `UI & Behavior` — `Left Hotkeys Panel`, `Right SysInfo Panel`, `Selected Item Icon`, `Always On Top`, `Quick Tab Prefixes` — on the right) saved in a single batch write to `fire.ini`.
+- **Interactive Settings Dialog (`F12` / `Ctrl+,`):** Far-style dialog with live theme preset switching (`Far Black`, `Far Navy`, `Amber CRT`, `Matrix Green`), interactive global activation hotkey recorder, live TrueType monospace **Main Font & Size** picker (`Space`, `Alt+Down` or a click opens the font list; type to find a font), and 2-column checkboxes (`Sources` on the left, `UI & Behavior` — `Left Hotkeys Panel`, `Right SysInfo Panel`, `Selected Item Icon`, `Always On Top`, `Quick Tab Prefixes` — on the right) saved in a single batch write to `fire.ini`.
 - **Navigation Stack:** Drilling into `<Menu>` submenus or `Shift+Enter` Quick Actions and pressing `Esc` / `Backspace` restores your exact previous tab, query, selected row, and scroll offset.
 - **Window Tiling (`Window Tiling »` / `tile:`):** Acts on the previously active window — *Left/Right/Top/Bottom Half*, *Center 75%*, *Maximize/Restore*, *Next Monitor*, *Toggle Always On Top*.
 - **Confirmation Dialogs:** Far-style `Yes / No` modal before destructive actions (*Restart*, *Shut Down*, *Sign Out*, *Empty Recycle Bin*, *Kill Process*).
@@ -135,11 +135,12 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-**Optional — Build standalone `farui` component demo (`WindowMode::App`, `TableView`, `SplitPane`, `ModalDialog`):**
+**Optional — Build the standalone `farui` demos (`farui_demo`: `WindowMode::App`, `TableView`, `KeyValueList`, `ModalDialog`; `farui_controls`: Far dialogs on a character grid, sized by their font):**
 ```bat
 cmake -S . -B build -DFARUI_BUILD_EXAMPLES=ON
-cmake --build build --target farui_demo
+cmake --build build --target farui_demo farui_controls
 build\lib\farui\farui_demo.exe
+build\lib\farui\farui_controls.exe
 ```
 
 ### Runtime Files (in `out\`)

@@ -80,22 +80,13 @@ void ConsoleWindow::open(HINSTANCE hinst,
 
     if (!created_) {
         farui::WindowEvents ev;
-        ev.on_paint = [this](farui::Canvas& cv, const farui::Rect& r) { paint(cv, r); };
+        ev.on_draw = [this](farui::Screen& screen, const farui::Theme& t) { draw(screen, t); };
         ev.on_keydown = [this](WPARAM vk, bool, bool) { on_keydown(vk); };
         ev.on_char = [this](wchar_t ch) { on_char(ch); };
-        ev.on_mouse_leave = [this]() {
-            if (close_hovered_) { close_hovered_ = false; win_.invalidate(); }
-        };
-        ev.on_mouse_move = [this](int x, int y) {
-            bool ch = close_rc_.contains(static_cast<float>(x), static_cast<float>(y));
-            if (ch != close_hovered_) { close_hovered_ = ch; win_.invalidate(); }
-            SetCursor(LoadCursorW(nullptr, ch ? IDC_HAND : IDC_ARROW));
-        };
+        ev.on_mouse_leave = [this]() { mouse_ = farui::kNoMouse; win_.invalidate(); };
+        ev.on_mouse_move = [this](int x, int y) { mouse_ = { x, y }; win_.invalidate(); };
         ev.on_mouse_down = [this](int x, int y, bool right, bool) {
-            if (right) return;
-            if (close_rc_.contains(static_cast<float>(x), static_cast<float>(y))) {
-                close();
-            }
+            if (!right && close_area_.contains(x, y)) close();
         };
         ev.on_wheel = [this](int delta) {
             int step = 3;
@@ -144,6 +135,12 @@ void ConsoleWindow::open(HINSTANCE hinst,
             return false;
         };
 
+        farui::add_scrollbar_mouse(win_, ev, scroll_bar_, [this](int top) {
+            scroll_top_ = top;
+            auto_scroll_ = top >= scroll_bar_.total - scroll_bar_.visible; // at the end, it follows the output
+            win_.invalidate();
+        });
+
         if (!win_.create(hinst, L"FireConsoleWindowClass", L"Fire Console",
                          farui::WindowMode::App, 1160, 700, std::move(ev), nullptr, 101)) {
             return;
@@ -153,10 +150,11 @@ void ConsoleWindow::open(HINSTANCE hinst,
 
     win_.set_theme(theme_);
     win_.set_topmost(topmost);
+    win_.move_to_cursor_monitor();
     float s = win_.dpi_scale();
-    int w = (saved_w_ > 300) ? saved_w_ : static_cast<int>(std::round(1160.0f * s));
-    int h = (saved_h_ > 200) ? saved_h_ : static_cast<int>(std::round(700.0f * s));
-    win_.show_centered(w, h, 0.08f);
+    SIZE size = win_.whole_cells(saved_w_ > 0 ? saved_w_ : static_cast<int>(std::round(1160.0f * s)),
+                                 saved_h_ > 0 ? saved_h_ : static_cast<int>(std::round(700.0f * s)));
+    win_.show_centered(size.cx, size.cy, 0.08f);
     find_open_ = false;
     find_query_.clear();
     find_match_line_ = -1;
@@ -165,10 +163,8 @@ void ConsoleWindow::open(HINSTANCE hinst,
 
 void ConsoleWindow::close() {
     if (win_.hwnd()) {
-        if (win_.width() > 300 && win_.height() > 200) {
-            saved_w_ = win_.width();
-            saved_h_ = win_.height();
-        }
+        saved_w_ = win_.width();
+        saved_h_ = win_.height();
         KillTimer(win_.hwnd(), kTimerConsoleTick);
     }
     stop_process();
@@ -576,10 +572,11 @@ void ConsoleWindow::on_keydown(WPARAM vk) {
     }
 }
 
-void ConsoleWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    cv.fill_rect(bounds, t.bg);
+// The rows: frame, the command, line, the output, what is searched for, frame.
+void ConsoleWindow::draw(farui::Screen& screen, const farui::Theme& t) {
+    const farui::Cells all{ 0, 0, screen.cols(), screen.rows() };
+    const farui::Cells text{ 2, 3, all.w - 4, std::max(1, all.h - 4 - (find_open_ ? 1 : 0)) };
+    const int vis = last_view_lines_ = text.h;
 
     bool is_running = false;
     bool stopped = false;
@@ -587,14 +584,6 @@ void ConsoleWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
     double secs = 0.0;
     int total = 0;
     std::vector<std::wstring> vis_lines;
-
-    // Pre-estimate visible line count so we only snapshot the visible slice under the lock
-    float line_h = std::round((t.font_size + 4.0f) * s);
-    float b1 = std::round((t.font_size * 0.65f) * s) + 0.5f;
-    float hdr_h = std::round((t.font_size + 8.0f) * s);
-    float approx_h = std::max(line_h, bounds.h - (b1 + 3.0f * s) * 2.0f - hdr_h - 16.0f * s);
-    int vis = std::max(1, static_cast<int>(approx_h / line_h));
-    last_view_lines_ = vis;
 
     {
         std::lock_guard<std::mutex> lock(state_->mtx);
@@ -636,75 +625,25 @@ void ConsoleWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
         ? L" Ctrl+C:Stop  Ctrl+F:Find  W:Wrap  F5/R:Re-run  Esc:Close "
         : L" Ctrl+C:Copy  Ctrl+F:Find  W:Wrap  F5/R:Re-run  Esc:Close ";
 
-    auto box = cv.double_box(bounds, box_title, hints, true, close_hovered_);
-    close_rc_ = box.close_rect;
-
-    farui::Rect inner = box.inner.inset(8.0f * s, 4.0f * s);
-    farui::Rect hdr_rc = inner.split_top(hdr_h, 4.0f * s);
-    cv.fill_rect(hdr_rc, t.input_bg);
-    farui::Rect hdr_text = hdr_rc.inset(6.0f * s, 0.0f);
-    std::wstring cmd_disp = workdir_.empty()
-        ? (L"> " + command_line_)
-        : (workdir_ + L"> " + command_line_);
-    if (!toast_.empty() && std::chrono::steady_clock::now() < toast_until_) {
-        farui::Rect tr = hdr_text.split_right(170.0f * s, 6.0f * s);
-        cv.text(tr, toast_, t.match_fg, farui::FontRole::Small, farui::Align::Right);
-    }
-    cv.text(hdr_text, cmd_disp, t.prompt_fg, farui::FontRole::Small, farui::Align::Left, true);
-
-    cv.hline(box.inner.x, box.inner.right(), hdr_rc.bottom() + 2.0f * s, t.border, 1.0f);
-
-    if (find_open_) {
-        farui::Rect find_rc = inner.split_bottom(hdr_h, 4.0f * s);
-        cv.fill_rect(find_rc, t.input_bg);
-        cv.stroke_rect(find_rc, t.prompt_fg, 1.0f);
-        std::wstring ftxt = L"Find: " + find_query_ + L"_";
-        if (!find_query_.empty()) {
-            ftxt += (find_match_line_ >= 0)
-                ? (L"   [Line " + std::to_wstring(find_match_line_ + 1) + L"  Enter/F3:Next]")
-                : L"   [No match]";
-        }
-        cv.text(find_rc.inset(6.0f * s, 0.0f), ftxt, t.match_fg, farui::FontRole::Small, farui::Align::Left, true);
-    }
-
-    farui::Rect text_area = inner;
-    text_area.w = std::max(40.0f, text_area.w - 10.0f * s);
+    close_area_ = draw_frame(screen, t, all, { .title = box_title, .hints = hints, .close = true, .mouse = mouse_ });
+    std::wstring command = workdir_ + L"> " + command_line_;
+    bool toast = !toast_.empty() && std::chrono::steady_clock::now() < toast_until_;
+    draw_header_line(screen, t, { 1, 1, all.w - 2, 1 }, command, toast ? toast_ : std::wstring());
+    draw_separator(screen, t, all, 2);
 
     if (total == 0) {
-        cv.text(text_area, is_running ? L"Running..." : L"(no output)",
-                t.item_dim_fg, farui::FontRole::Small, farui::Align::Center);
+        put_aligned(screen, { text.x, text.y + text.h / 2, text.w, 1 }, is_running ? L"Running..." : L"(no output)",
+                    farui::Align::Center, t.item_dim_fg, t.bg);
     } else {
-        float ch_w = std::max(6.0f, cv.measure_text_width(L"M", farui::FontRole::Small));
-        size_t max_cols = std::max<size_t>(20, static_cast<size_t>(text_area.w / ch_w));
-        int draw_row = 0;
-        for (size_t i = 0; i < vis_lines.size() && draw_row < vis; ++i) {
-            int abs_idx = scroll_top_ + static_cast<int>(i);
-            const std::wstring& ln = vis_lines[i];
-            bool is_found = (find_match_line_ >= 0 && abs_idx == find_match_line_);
-            uint32_t col = t.item_fg;
-            if (!ln.empty() && (ln.rfind(L"[Error]", 0) == 0 || ln.rfind(L"^C", 0) == 0)) {
-                col = 0xFF6666;
-            }
-            if (!wrap_lines_ || ln.size() <= max_cols) {
-                farui::Rect lrc{ text_area.x, text_area.y + static_cast<float>(draw_row) * line_h, text_area.w, line_h };
-                if (is_found) cv.fill_rect(lrc, t.sel_bg);
-                cv.text(lrc, ln, is_found ? t.sel_fg : col, farui::FontRole::Small, farui::Align::Left, true);
-                ++draw_row;
-            } else {
-                for (size_t pos = 0; pos < ln.size() && draw_row < vis; pos += max_cols) {
-                    farui::Rect lrc{ text_area.x, text_area.y + static_cast<float>(draw_row) * line_h, text_area.w, line_h };
-                    if (is_found) cv.fill_rect(lrc, t.sel_bg);
-                    cv.text(lrc, std::wstring_view(ln).substr(pos, max_cols),
-                            is_found ? t.sel_fg : col, farui::FontRole::Small, farui::Align::Left, true);
-                    ++draw_row;
-                }
-            }
-        }
+        draw_text_view(screen, t, text, {
+            .lines = vis_lines, .first = scroll_top_, .found = find_match_line_, .wrap = wrap_lines_,
+            .color = [&t](const std::wstring& line) {
+                bool bad = line.rfind(L"[Error]", 0) == 0 || line.rfind(L"^C", 0) == 0;
+                return bad ? 0xFF6666u : t.item_fg;
+            } });
     }
-
-    if (total > vis) {
-        cv.scrollbar(box.inner.right() - 4.0f * s, inner.y, inner.bottom(), total, vis, scroll_top_);
-    }
+    if (find_open_) draw_find_line(screen, t, { 1, text.bottom(), all.w - 2, 1 }, find_query_, find_match_line_);
+    scroll_bar_ = draw_scroll_bar(screen, t, { all.w - 1, text.y, 1, text.h }, total, vis, scroll_top_);
 }
 
 } // namespace fire

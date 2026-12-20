@@ -1,7 +1,7 @@
 #pragma once
 
+#include "farui/widgets.h"
 #include "farui/window.h"
-#include "farui/theme.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -56,7 +56,9 @@ private:
     };
 
     void start_load();
-    void paint(farui::Canvas& cv, const farui::Rect& bounds);
+    void draw(farui::Screen& screen, const farui::Theme& t);
+    void paint_image(farui::Canvas& cv);
+    void on_scroll(int top) { scroll_top_ = top; win_.invalidate(); }
     void on_keydown(WPARAM vk);
     void on_char(wchar_t ch);
     void jump_find_match(int dir);
@@ -65,8 +67,9 @@ private:
     farui::Window win_;
     farui::Theme  theme_;
     bool          created_ = false;
-    farui::Rect   close_rc_{};
-    bool          close_hovered_ = false;
+    farui::Cells  close_area_{};
+    farui::Cells  image_area_{}; // empty when no image is shown
+    POINT         mouse_ = farui::kNoMouse;
     std::function<void()> on_close_;
 
     std::wstring file_path_;
@@ -74,6 +77,7 @@ private:
     std::shared_ptr<SharedState> state_;
 
     int   scroll_top_ = 0;
+    farui::ScrollBar scroll_bar_{};
     int   last_view_lines_ = 24;
     bool  show_line_nums_ = true;
     bool  wrap_lines_ = false;

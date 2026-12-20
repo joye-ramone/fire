@@ -7,6 +7,17 @@
 
 namespace farui {
 
+namespace {
+
+constexpr int kSmallestFont = 8;
+constexpr int kMinCols = 40, kMinRows = 10; // of a window that the user sizes
+
+int floor_div(int a, int b) {
+    return a >= 0 ? a / b : -((b - 1 - a) / b);
+}
+
+} // namespace
+
 Window::~Window() {
     canvas_.release();
     if (hwnd_ && IsWindow(hwnd_)) {
@@ -149,6 +160,99 @@ void Window::show_centered(int width, int height, float top_ratio) {
     invalidate();
 }
 
+void Window::move_to_cursor_monitor() {
+    if (!hwnd_ || visible_) return;
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    SetWindowPos(hwnd_, nullptr, mi.rcWork.left, mi.rcWork.top, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    set_dpi(GetDpiForWindow(hwnd_));
+}
+
+CellSize Window::cell() {
+    canvas_.ensure_target(hwnd_, theme_, dpi_scale_);
+    return canvas_.cell_size();
+}
+
+POINT Window::origin() {
+    CellSize c = cell();
+    if (c.w <= 0 || c.h <= 0) return {};
+    return { (win_w_ % c.w) / 2, (win_h_ % c.h) / 2 };
+}
+
+POINT Window::cell_at(int x, int y) {
+    CellSize c = cell();
+    if (c.w <= 0 || c.h <= 0) return { -1, -1 };
+    POINT o = origin();
+    return { floor_div(x - o.x, c.w), floor_div(y - o.y, c.h) };
+}
+
+void Window::set_fixed_size() {
+    fixed_size_ = true;
+    if (!hwnd_) return;
+    LONG_PTR style = GetWindowLongPtrW(hwnd_, GWL_STYLE);
+    SetWindowLongPtrW(hwnd_, GWL_STYLE, style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX));
+}
+
+SIZE Window::fit_font(const Theme& theme, const std::function<SIZE(CellSize)>& cells, SIZE room) {
+    Theme t = theme;
+    int wanted = static_cast<int>(std::round(theme.font_size));
+    for (int px = wanted;; --px) {
+        if (px != wanted) t.font_size = static_cast<float>(px);
+        set_theme(t);
+        CellSize c = cell();
+        SIZE n = cells(c);
+        SIZE size{ n.cx * c.w, n.cy * c.h };
+        if ((size.cx <= room.cx && size.cy <= room.cy) || px <= kSmallestFont) return size;
+    }
+}
+
+SIZE Window::whole_cells(int width, int height) {
+    CellSize c = cell();
+    if (c.w <= 0 || c.h <= 0) return { width, height };
+    RECT work = work_area();
+    auto whole = [](int size, int step, int least, LONG room) {
+        int n = std::min(std::max((size + step / 2) / step, least), static_cast<int>(room) / step);
+        return static_cast<LONG>(std::max(1, n) * step);
+    };
+    return { whole(width, c.w, kMinCols, work.right - work.left), whole(height, c.h, kMinRows, work.bottom - work.top) };
+}
+
+// The border that is moved goes from cell to cell.
+void Window::snap(RECT& r, WPARAM edge) {
+    CellSize c = cell();
+    if (c.w <= 0 || c.h <= 0) return;
+    LONG w = std::max<LONG>(kMinCols, (r.right - r.left + c.w / 2) / c.w) * c.w;
+    LONG h = std::max<LONG>(kMinRows, (r.bottom - r.top + c.h / 2) / c.h) * c.h;
+    if (edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT) r.left = r.right - w;
+    else r.right = r.left + w;
+    if (edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT) r.top = r.bottom - h;
+    else r.bottom = r.top + h;
+}
+
+void Window::paint() {
+    CellSize c = canvas_.cell_size();
+    if (c.w <= 0 || c.h <= 0) return;
+    const Theme& t = canvas_.theme();
+    screen_.resize(win_w_ / c.w, win_h_ / c.h);
+    screen_.clear(t.item_fg, t.bg);
+    if (events_.on_draw) events_.on_draw(screen_, t);
+    canvas_.set_origin((win_w_ % c.w) / 2, (win_h_ % c.h) / 2);
+    canvas_.draw_screen(screen_);
+    if (events_.on_paint) events_.on_paint(canvas_);
+    canvas_.set_origin(0, 0);
+}
+
+RECT Window::work_area_at(HWND hwnd) {
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    return mi.rcWork;
+}
+
 void Window::hide() {
     if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
@@ -161,6 +265,8 @@ void Window::invalidate() {
 void Window::close() {
     if (hwnd_) DestroyWindow(hwnd_);
 }
+
+static constexpr UINT_PTR kTimerMouseHold = 0xFA02;
 
 LRESULT CALLBACK Window::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Window* self = nullptr;
@@ -177,6 +283,16 @@ LRESULT CALLBACK Window::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_TIMER && wp == kTimerMouseHold) {
+        if (left_down_ && visible_ && events_.on_mouse_hold) {
+            SetTimer(hwnd_, kTimerMouseHold, 50, nullptr);
+            POINT at = cell_at(held_at_.x, held_at_.y);
+            events_.on_mouse_hold(at.x, at.y);
+        } else {
+            KillTimer(hwnd_, kTimerMouseHold);
+        }
+        return 0;
+    }
     if (events_.on_message) {
         LRESULT res = 0;
         if (events_.on_message(msg, wp, lp, res)) return res;
@@ -205,24 +321,40 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             if (mode_ == WindowMode::App) {
                 POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
                 ScreenToClient(hwnd_, &pt);
-                int grip = static_cast<int>(std::round(6.0f * dpi_scale_));
-                bool l = pt.x < grip, r = pt.x >= win_w_ - grip;
-                bool t = pt.y < grip, b = pt.y >= win_h_ - grip;
-                if (t && l) return HTTOPLEFT;
-                if (t && r) return HTTOPRIGHT;
-                if (b && l) return HTBOTTOMLEFT;
-                if (b && r) return HTBOTTOMRIGHT;
-                if (l) return HTLEFT;
-                if (r) return HTRIGHT;
-                if (t) return HTTOP;
-                if (b) return HTBOTTOM;
-                // Drag window by top border bar (except right close button area)
-                int drag_h = static_cast<int>(std::round(22.0f * dpi_scale_));
-                int close_keepout = static_cast<int>(std::round(70.0f * dpi_scale_));
-                if (pt.y < drag_h && pt.x < win_w_ - close_keepout) return HTCAPTION;
+                if (!fixed_size_) {
+                    int grip = static_cast<int>(std::round(6.0f * dpi_scale_));
+                    bool l = pt.x < grip, r = pt.x >= win_w_ - grip;
+                    bool t = pt.y < grip, b = pt.y >= win_h_ - grip;
+                    if (t && l) return HTTOPLEFT;
+                    if (t && r) return HTTOPRIGHT;
+                    if (b && l) return HTBOTTOMLEFT;
+                    if (b && r) return HTBOTTOMRIGHT;
+                    if (l) return HTLEFT;
+                    if (r) return HTRIGHT;
+                    if (t) return HTTOP;
+                    if (b) return HTBOTTOM;
+                }
+                // The upper line moves the window, up to its cross.
+                POINT at = cell_at(pt.x, pt.y);
+                if (at.y <= 0 && at.x < screen_.cols() - 5) return HTCAPTION;
                 return HTCLIENT;
             }
             break;
+
+        case WM_SIZING:
+            if (mode_ != WindowMode::App) break;
+            snap(*reinterpret_cast<RECT*>(lp), wp);
+            return TRUE;
+
+        case WM_DPICHANGED: {
+            if (mode_ != WindowMode::App || !visible_) break;
+            set_dpi(LOWORD(wp));
+            const RECT& r = *reinterpret_cast<const RECT*>(lp);
+            SIZE size = whole_cells(r.right - r.left, r.bottom - r.top);
+            set_bounds(r.left, r.top, size.cx, size.cy, true, false);
+            invalidate();
+            return 0;
+        }
 
         case WM_MOUSEACTIVATE:
             if (mode_ == WindowMode::SidePanel) return MA_NOACTIVATE;
@@ -274,6 +406,7 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             int y = GET_Y_LPARAM(lp);
             if (x == last_mouse_.x && y == last_mouse_.y) return 0;
             last_mouse_ = {x, y};
+            held_at_ = {x, y};
             if (!tracking_mouse_) {
                 TRACKMOUSEEVENT tme{};
                 tme.cbSize = sizeof(tme);
@@ -282,7 +415,10 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 TrackMouseEvent(&tme);
                 tracking_mouse_ = true;
             }
-            if (events_.on_mouse_move) events_.on_mouse_move(x, y);
+            if (events_.on_mouse_move) {
+                POINT at = cell_at(x, y);
+                events_.on_mouse_move(at.x, at.y);
+            }
             return 0;
         }
 
@@ -293,11 +429,33 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN:
+            if (msg == WM_LBUTTONDOWN && events_.on_mouse_up) {
+                left_down_ = true;
+                SetCapture(hwnd_);
+                held_at_ = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                if (events_.on_mouse_hold) SetTimer(hwnd_, kTimerMouseHold, 400, nullptr);
+            }
             if (events_.on_mouse_down) {
-                events_.on_mouse_down(GET_X_LPARAM(lp), GET_Y_LPARAM(lp),
+                POINT at = cell_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+                events_.on_mouse_down(at.x, at.y,
                                       msg == WM_RBUTTONDOWN,
                                       (GetKeyState(VK_CONTROL) & 0x8000) != 0);
             }
+            return 0;
+
+        case WM_LBUTTONUP:
+            if (left_down_) {
+                left_down_ = false; // before ReleaseCapture, which sends WM_CAPTURECHANGED
+                ReleaseCapture();
+                if (events_.on_mouse_up) {
+                    POINT at = cell_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+                    events_.on_mouse_up(at.x, at.y);
+                }
+            }
+            return 0;
+
+        case WM_CAPTURECHANGED:
+            left_down_ = false;
             return 0;
 
         case WM_ERASEBKGND:
@@ -309,9 +467,7 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             const Theme draw_theme = (mode_ == WindowMode::App && !focused_) ? theme_.dimmed() : theme_;
             if (canvas_.ensure_target(hwnd_, draw_theme, dpi_scale_) &&
                 canvas_.begin_draw(draw_theme.bg)) {
-                if (events_.on_paint) {
-                    events_.on_paint(canvas_, Rect{0.0f, 0.0f, static_cast<float>(win_w_), static_cast<float>(win_h_)});
-                }
+                paint();
                 canvas_.end_draw();
             }
             EndPaint(hwnd_, &ps);

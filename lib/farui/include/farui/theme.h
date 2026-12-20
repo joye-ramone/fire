@@ -72,6 +72,8 @@ struct Theme {
     // (or a fire.ini) that sets only those still gets matching controls.
     uint32_t focus_bg()    const { return sel_bg; } // focused button, checkbox mark, radio mark
     uint32_t focus_fg()    const { return sel_fg; }
+    uint32_t field_bg()    const { return mix(input_bg, item_fg, 0.16f); } // of a field without a border
+    uint32_t hover_bg(uint32_t under) const { return mix(under, sel_bg, 0.4f); } // under the mouse, without the focus
     uint32_t disabled_fg() const { return mix(item_dim_fg, bg, 0.35f); }
 
     // White on red, for dialogs that ask about something destructive.

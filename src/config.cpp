@@ -296,7 +296,7 @@ AppConfig load_config(const std::wstring& path) {
             auto lk = to_lower(key);
             if (lk == L"font") cfg.font_name = val;
             else if (lk == L"font_size") {
-                try { cfg.font_size = std::clamp(std::stof(val), 10.0f, 36.0f); } catch (...) {}
+                try { cfg.font_size = std::clamp(std::stof(val), static_cast<float>(kMinFontSize), static_cast<float>(kMaxFontSize)); } catch (...) {}
             } else if (lk == L"width") {
                 try { cfg.width = std::clamp(std::stoi(val), 420, 1600); } catch (...) {}
             } else if (lk == L"max_visible") {

@@ -1,4 +1,4 @@
-// Standalone demo of lib/farui: WindowMode::App (resizable/draggable) + SplitPane + TableView + KeyValueList + ModalDialog.
+// Standalone demo of lib/farui: a window that the user sizes (WindowMode::App), a table, a list of values and a dialog.
 #include "farui/farui.h"
 
 int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
@@ -7,8 +7,8 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
     farui::Window app;
     farui::Theme theme = farui::Theme::far_navy();
     int selected = 0;
-    bool close_hovered = false;
-    farui::Rect close_rc{};
+    POINT mouse = farui::kNoMouse;
+    farui::Cells close_area{};
     farui::ModalDialog confirm;
 
     std::vector<farui::TableColumn> cols = {
@@ -24,24 +24,22 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
     };
     std::vector<farui::InfoRow> stats = {
         { L"Theme",  L"Far Navy", -1.0f },
-        { L"CPU",    L"24%",      24.0f },
-        { L"Memory", L"48%",      48.0f },
+        { L"CPU",    L"",         24.0f },
+        { L"Memory", L"",         48.0f },
     };
 
     farui::WindowEvents ev;
-    ev.on_paint = [&](farui::Canvas& cv, const farui::Rect& bounds) {
-        float s = cv.dpi_scale();
-        auto box = cv.double_box(bounds, L" FARUI COMPONENT DEMO ",
-                                 L" Up/Down:Select  F2:Theme  F8:Confirm  Esc:Exit ",
-                                 true, close_hovered);
-        close_rc = box.close_rect;
-
-        auto split = farui::SplitPane::horizontal(box.inner.inset(6.0f * s), 0.68f, 10.0f * s);
-        cv.vline(split.divider_pos, box.inner.top(), box.inner.bottom(), theme.border);
-
-        farui::draw_table_view(cv, split.first, cols, rows, selected, -1, std::round(26.0f * s));
-        farui::draw_key_value_list(cv, split.second, stats);
-        confirm.draw(cv, bounds);
+    ev.on_draw = [&](farui::Screen& screen, const farui::Theme& t) {
+        farui::Cells all{ 0, 0, screen.cols(), screen.rows() };
+        close_area = draw_frame(screen, t, all, { .title = L"FARUI COMPONENT DEMO",
+                                                  .hints = L"Up/Down:Select  F2:Theme  F8:Confirm  Esc:Exit",
+                                                  .close = true, .mouse = mouse });
+        farui::Cells inner = all.inset(2, 1);
+        farui::Cells values{ inner.right() - 24, inner.y, 24, inner.h };
+        draw_table_view(screen, t, { inner.x, inner.y, inner.w - 27, inner.h }, cols, rows, selected);
+        screen.fill({ values.x - 2, inner.y, 1, inner.h }, U'\u2502', t.border, t.bg);
+        draw_key_value_list(screen, t, values, stats);
+        confirm.draw(screen, t, true, mouse);
     };
     ev.on_keydown = [&](WPARAM vk, bool, bool) {
         if (confirm.open) {
@@ -68,12 +66,10 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
         }
         app.invalidate();
     };
-    ev.on_mouse_move = [&](int x, int y) {
-        bool ch = close_rc.contains(static_cast<float>(x), static_cast<float>(y));
-        if (ch != close_hovered) { close_hovered = ch; app.invalidate(); }
-    };
+    ev.on_mouse_move = [&](int x, int y) { mouse = { x, y }; app.invalidate(); };
+    ev.on_mouse_leave = [&]() { mouse = farui::kNoMouse; app.invalidate(); };
     ev.on_mouse_down = [&](int x, int y, bool right, bool) {
-        if (!right && close_rc.contains(static_cast<float>(x), static_cast<float>(y))) app.close();
+        if (!right && !confirm.open && close_area.contains(x, y)) app.close();
     };
     ev.on_destroy = []() { PostQuitMessage(0); };
 
@@ -81,7 +77,8 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
         return 1;
     }
     app.set_theme(theme);
-    app.show_centered(920, 480, 0.22f);
+    SIZE size = app.whole_cells(920, 480);
+    app.show_centered(size.cx, size.cy, 0.22f);
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

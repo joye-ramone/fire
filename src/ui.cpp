@@ -368,6 +368,15 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
             win_.invalidate();
         }
     };
+    cb.on_scroll = [this](int top) {
+        // As in Far's panels, the selection comes along: it is never out of view.
+        int rows = std::max(1, config_.max_visible);
+        int total = static_cast<int>(matches_.size());
+        if (total == 0) return;
+        scroll_top_ = std::clamp(top, 0, std::max(0, total - rows));
+        selected_ = std::clamp(selected_, scroll_top_, std::min(scroll_top_ + rows, total) - 1);
+        sync_view();
+    };
     cb.on_wheel = [this](int delta) {
         if (delta < 0) on_keydown(VK_DOWN, false, true);
         else if (delta > 0) on_keydown(VK_UP, false, true);
@@ -379,6 +388,13 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
     cb.on_close = [this]() { hide_popup(); };
     cb.on_modal_click = [this](bool ok) {
         if (confirm_dialog_.open) close_modal(ok);
+    };
+    cb.on_modal_text = [this](size_t at, farui::Callbacks::TextMouse what) {
+        if (!confirm_dialog_.open || !confirm_dialog_.is_input) return;
+        confirm_dialog_.focused_btn = farui::ModalDialog::kInput;
+        if (what == farui::Callbacks::TextMouse::Word) confirm_dialog_.input.select_word(at);
+        else confirm_dialog_.input.move_to(at, what == farui::Callbacks::TextMouse::Extend);
+        sync_view();
     };
     cb.on_notice_click = [this](bool button) { on_notice_click(button); };
     cb.on_message = [this](UINT msg, WPARAM wp, LPARAM lp, LRESULT& out) {
@@ -608,11 +624,25 @@ void LauncherWindow::open_config() {
 }
 
 void LauncherWindow::open_settings_dialog() {
-    hide_popup();
+    if (settings_dlg_.is_open()) { // Fire can be behind it: do not lose what is set there
+        settings_dlg_.bring_to_front();
+        return;
+    }
+    // Opened from Fire, it goes back to Fire. From the tray menu Fire may not be there.
+    if (is_visible()) console_keep_fire_open_ = true;
     settings_dlg_.open(
         hinst_, config_path_, config_, to_farui_theme(config_),
         [this]() { reload_all(); },
-        [this]() { open_config(); });
+        [this]() { open_config(); },
+        [this]() {
+            console_keep_fire_open_ = false;
+            if (is_visible() && hwnd()) {
+                SetForegroundWindow(hwnd());
+                SetFocus(hwnd());
+                sync_view();
+            }
+        },
+        config_.always_on_top);
 }
 
 void LauncherWindow::open_tetris() {
@@ -1802,7 +1832,7 @@ void LauncherWindow::drop_modal() {
 
 // Closes the dialog with one of its buttons.
 void LauncherWindow::close_modal(bool ok) {
-    std::wstring text = confirm_dialog_.input_text;
+    std::wstring text = confirm_dialog_.input.text;
     auto on_ok = std::move(modal_on_ok_);
     auto on_no = std::move(modal_on_no_);
     drop_modal();
@@ -1820,8 +1850,9 @@ void LauncherWindow::close_modal(bool ok) {
 
 void LauncherWindow::on_char(wchar_t ch) {
     if (confirm_dialog_.open) {
-        if (confirm_dialog_.is_input && ch >= 32 && ch != 127) {
-            confirm_dialog_.input_text.push_back(ch);
+        if (confirm_dialog_.is_input && confirm_dialog_.focused_btn == farui::ModalDialog::kInput &&
+            ch >= 32 && ch != 127) {
+            confirm_dialog_.input.insert(std::wstring_view(&ch, 1));
             sync_view();
         }
         return;
@@ -1836,30 +1867,32 @@ void LauncherWindow::on_char(wchar_t ch) {
 void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
     // Handle active Far-style confirmation / input modal first
     if (confirm_dialog_.open) {
-        if (confirm_dialog_.is_input) {
-            if (vk == VK_ESCAPE) {
-                drop_modal();
-                sync_view();
-            } else if (vk == VK_BACK) {
-                if (!confirm_dialog_.input_text.empty()) {
-                    confirm_dialog_.input_text.pop_back();
-                    sync_view();
-                }
-            } else if (vk == VK_RETURN) {
-                close_modal(true);
-            }
-            return;
-        }
-        if (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_TAB) {
-            confirm_dialog_.focused_btn ^= 1;
-            sync_view();
-        } else if (vk == VK_ESCAPE) {
+        bool typing = confirm_dialog_.focused_btn == farui::ModalDialog::kInput;
+        // The key that answers the dialog is not also typed into what is behind it.
+        auto answer = [this](bool ok) {
+            MSG typed{};
+            PeekMessageW(&typed, hwnd(), WM_CHAR, WM_CHAR, PM_REMOVE);
+            close_modal(ok);
+        };
+        if (vk == VK_ESCAPE) {
             drop_modal();
             sync_view();
         } else if (vk == VK_RETURN) {
-            close_modal(confirm_dialog_.focused_btn == 0);
-        } else if ((vk == 'Y' || vk == 'N') && modal_takes_letters_) {
-            close_modal(vk == 'Y');
+            if (!is_repeat) answer(typing || confirm_dialog_.focused_btn == 0);
+        } else if (vk == VK_TAB || vk == VK_UP || vk == VK_DOWN ||
+                   (!typing && (vk == VK_LEFT || vk == VK_RIGHT))) {
+            bool back = vk == VK_UP || vk == VK_LEFT || (vk == VK_TAB && (GetKeyState(VK_SHIFT) & 0x8000) != 0);
+            confirm_dialog_.move_focus(back ? -1 : 1);
+            sync_view();
+        } else if (typing) {
+            // Ctrl with Alt is AltGr, which types characters.
+            bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0 && (GetKeyState(VK_MENU) & 0x8000) == 0;
+            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (!is_syskey && confirm_dialog_.input.key(vk, ctrl, shift, hwnd())) sync_view();
+        } else if (vk == VK_SPACE) {
+            if (!is_repeat) answer(confirm_dialog_.focused_btn == 0);
+        } else if ((vk == 'Y' || vk == 'N') && modal_takes_letters_ && !confirm_dialog_.is_input) {
+            answer(vk == 'Y');
         }
         return;
     }

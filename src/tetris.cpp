@@ -10,6 +10,15 @@ namespace {
 
 constexpr UINT kTimerTetrisTick = 901;
 
+// The window: the field with its border, a space, and the column beside it.
+constexpr int kFieldX = 2, kFieldY = 1;
+constexpr int kSideX = kFieldX + 10 * 2 + 2 + 2, kSideW = 24;
+constexpr int kWindowCols = kSideX + kSideW + 2, kWindowRows = 20 + 2 + 2;
+
+void put_square(farui::Screen& screen, int x, int y, uint32_t rgb) {
+    screen.put(x, y, L"[]", farui::Theme::mix(rgb, 0x000000, 0.35f), rgb);
+}
+
 // Standard 7 tetrominoes (I, O, T, S, Z, J, L), 4 rotations each, 4 (x,y) offsets.
 constexpr int kShapes[7][4][4][2] = {
     // I
@@ -73,20 +82,12 @@ void TetrisWindow::open(HINSTANCE hinst, const farui::Theme& theme) {
 
     if (!created_) {
         farui::WindowEvents ev;
-        ev.on_paint = [this](farui::Canvas& cv, const farui::Rect& r) { paint(cv, r); };
+        ev.on_draw = [this](farui::Screen& screen, const farui::Theme& t) { draw(screen, t); };
         ev.on_keydown = [this](WPARAM vk, bool is_sys, bool) { on_keydown(vk, is_sys); };
-        ev.on_mouse_move = [this](int x, int y) {
-            bool ch = close_rc_.contains(static_cast<float>(x), static_cast<float>(y));
-            if (ch != close_hovered_) { close_hovered_ = ch; win_.invalidate(); }
-            SetCursor(LoadCursorW(nullptr, ch ? IDC_HAND : IDC_ARROW));
-        };
-        ev.on_mouse_leave = [this]() {
-            if (close_hovered_) { close_hovered_ = false; win_.invalidate(); }
-        };
+        ev.on_mouse_leave = [this]() { mouse_ = farui::kNoMouse; win_.invalidate(); };
+        ev.on_mouse_move = [this](int x, int y) { mouse_ = { x, y }; win_.invalidate(); };
         ev.on_mouse_down = [this](int x, int y, bool right, bool) {
-            if (!right && close_rc_.contains(static_cast<float>(x), static_cast<float>(y))) {
-                close();
-            }
+            if (!right && close_area_.contains(x, y)) close();
         };
         ev.on_message = [this](UINT msg, WPARAM wp, LPARAM, LRESULT& out) {
             if (msg == WM_CLOSE) {
@@ -109,14 +110,17 @@ void TetrisWindow::open(HINSTANCE hinst, const farui::Theme& theme) {
                          farui::WindowMode::App, 640, 640, std::move(ev), nullptr, 101)) {
             return;
         }
+        win_.set_fixed_size();
         created_ = true;
     }
 
-    win_.set_theme(theme_);
     reset_game();
-    float s = win_.dpi_scale();
-    win_.show_centered(static_cast<int>(std::round(640.0f * s)),
-                       static_cast<int>(std::round(640.0f * s)), 0.14f);
+    win_.move_to_cursor_monitor();
+    RECT work = win_.work_area();
+    SIZE size = win_.fit_font(theme_, [](farui::CellSize) { return SIZE{ kWindowCols, kWindowRows }; },
+                              { work.right - work.left, work.bottom - work.top });
+    float room = static_cast<float>(work.bottom - work.top);
+    win_.show_centered(size.cx, size.cy, std::clamp((room - static_cast<float>(size.cy)) * 0.5f / room, 0.0f, 0.14f));
     update_timer();
 }
 
@@ -268,97 +272,58 @@ void TetrisWindow::on_keydown(WPARAM vk, bool is_syskey) {
     if (changed) win_.invalidate();
 }
 
-void TetrisWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
-    float s = cv.dpi_scale();
-    auto box = cv.double_box(bounds, L" FIRE TETRIS ",
-                             L" Arrows:Move/Rot  Space:Drop  P:Pause  R:Restart  Esc:Quit ",
-                             true, close_hovered_);
-    close_rc_ = box.close_rect;
-
-    farui::Rect inner = box.inner.inset(10.0f * s, 10.0f * s);
-    auto split = farui::SplitPane::horizontal(inner, 0.58f, 12.0f * s);
+void TetrisWindow::draw(farui::Screen& screen, const farui::Theme& t) {
+    const farui::Cells all{ 0, 0, screen.cols(), screen.rows() };
+    close_area_ = draw_frame(screen, t, all, { .title = L"FIRE TETRIS", .hints = L"Space:Drop  P:Pause  R:Restart  Esc:Quit",
+                                               .close = true, .mouse = mouse_ });
 
     // --- Left: 10x20 Playfield ---
-    float cell = std::floor(std::min(split.first.w / kCols, split.first.h / kRows));
-    float bw = cell * kCols;
-    float bh = cell * kRows;
-    float bx = std::round(split.first.x + (split.first.w - bw) * 0.5f);
-    float by = std::round(split.first.y + (split.first.h - bh) * 0.5f);
-
-    farui::Rect field{ bx, by, bw, bh };
-    cv.fill_rect(field, theme_.input_bg);
-    cv.stroke_rect({ bx - 1.0f, by - 1.0f, bw + 2.0f, bh + 2.0f }, theme_.border, 1.0f);
-
-    // Subtle console grid dots
+    const farui::Cells field{ kFieldX, kFieldY, kCols * 2 + 2, kRows + 2 };
+    screen.fill(field, U' ', t.item_dim_fg, t.input_bg);
+    screen.frame(field, farui::Frame::Single, t.border, t.bg);
+    const int fx = field.x + 1, fy = field.y + 1;
+    const uint32_t dots = farui::Theme::mix(t.input_bg, t.item_dim_fg, 0.5f);
     for (int r = 0; r < kRows; ++r) {
         for (int c = 0; c < kCols; ++c) {
-            float cx = bx + c * cell;
-            float cy = by + r * cell;
-            if (board_[r][c] != 0) {
-                cv.fill_rect({ cx + 1.0f, cy + 1.0f, cell - 2.0f, cell - 2.0f }, board_[r][c]);
-            } else {
-                cv.fill_rect({ cx + cell * 0.5f, cy + cell * 0.5f, 1.0f, 1.0f }, theme_.item_dim_fg, 0.35f);
-            }
+            if (board_[r][c] != 0) put_square(screen, fx + c * 2, fy + r, board_[r][c]);
+            else screen.put(fx + c * 2, fy + r, L" \u00B7", dots, t.input_bg);
         }
     }
 
-    // Ghost landing piece + active piece
+    // Where the piece will land, and the piece
     if (!game_over_) {
         Piece ghost = cur_;
-        while (true) {
-            Piece g2 = ghost; ++g2.y;
-            if (collides(g2)) break;
-            ghost = g2;
-        }
-        int gcells[4][2];
-        piece_cells(ghost.type, ghost.rot, gcells);
-        for (int i = 0; i < 4; ++i) {
-            int gx = ghost.x + gcells[i][0];
-            int gy = ghost.y + gcells[i][1];
-            if (gy >= 0 && gy < kRows && gx >= 0 && gx < kCols) {
-                cv.stroke_rect({ bx + gx * cell + 2.0f, by + gy * cell + 2.0f, cell - 4.0f, cell - 4.0f },
-                               theme_.item_dim_fg, 1.0f);
+        for (Piece lower = ghost; !collides(lower); ++lower.y) ghost = lower;
+        auto each_square = [&](const Piece& p, auto&& put) {
+            int cells[4][2];
+            piece_cells(p.type, p.rot, cells);
+            for (const auto& cell : cells) {
+                int gx = p.x + cell[0], gy = p.y + cell[1];
+                if (gy >= 0 && gy < kRows && gx >= 0 && gx < kCols) put(fx + gx * 2, fy + gy);
             }
-        }
-
-        int cells[4][2];
-        piece_cells(cur_.type, cur_.rot, cells);
-        uint32_t col = piece_color(cur_.type);
-        for (int i = 0; i < 4; ++i) {
-            int gx = cur_.x + cells[i][0];
-            int gy = cur_.y + cells[i][1];
-            if (gy >= 0 && gy < kRows && gx >= 0 && gx < kCols) {
-                cv.fill_rect({ bx + gx * cell + 1.0f, by + gy * cell + 1.0f, cell - 2.0f, cell - 2.0f }, col);
-            }
-        }
+        };
+        each_square(ghost, [&](int x, int y) { screen.put(x, y, L"[]", t.item_dim_fg, t.input_bg); });
+        each_square(cur_, [&](int x, int y) { put_square(screen, x, y, piece_color(cur_.type)); });
     }
 
     // --- Right: Next Piece + Score + Controls ---
-    farui::Rect side = split.second;
-    farui::Rect next_box = side.split_top(std::round(110.0f * s), 12.0f * s);
-    cv.single_box(next_box, L" Next ");
-    {
-        int ncells[4][2];
-        piece_cells(next_type_, 0, ncells);
-        float nc = std::round(18.0f * s);
-        float ox = std::round(next_box.x + (next_box.w - nc * 4.0f) * 0.5f);
-        float oy = std::round(next_box.y + (next_box.h - nc * 3.0f) * 0.5f + 6.0f * s);
-        uint32_t ncol = piece_color(next_type_);
-        for (int i = 0; i < 4; ++i) {
-            cv.fill_rect({ ox + ncells[i][0] * nc + 1.0f, oy + ncells[i][1] * nc + 1.0f, nc - 2.0f, nc - 2.0f }, ncol);
-        }
+    farui::Cells side{ kSideX, kFieldY, kSideW, 1 };
+    draw_line(screen, t, side, L"Next");
+    int next[4][2];
+    piece_cells(next_type_, 0, next);
+    for (const auto& cell : next) {
+        put_square(screen, side.x + (side.w - 8) / 2 + cell[0] * 2, side.y + 2 + cell[1], piece_color(next_type_));
     }
-
-    std::vector<farui::InfoRow> stats = {
-        { L"Score", std::to_wstring(score_), -1.0f },
-        { L"Lines", std::to_wstring(lines_), -1.0f },
-        { L"Level", std::to_wstring(level_), -1.0f },
+    side.y += 5;
+    draw_line(screen, t, side, L"Score");
+    const std::vector<farui::InfoRow> stats = {
+        { L"Score", std::to_wstring(score_) },
+        { L"Lines", std::to_wstring(lines_) },
+        { L"Level", std::to_wstring(level_) },
     };
-    farui::Rect stats_rc = side.split_top(std::round(90.0f * s), 12.0f * s);
-    farui::draw_key_value_list(cv, stats_rc, stats, 64.0f);
-
-    cv.section_divider(side.left(), side.right(), side.top(), L" Keys ");
-    side.split_top(12.0f * s);
+    draw_key_value_list(screen, t, { side.x, side.y + 1, side.w, 3 }, stats);
+    side.y += 5;
+    draw_line(screen, t, side, L"Keys");
     static const std::vector<farui::HotkeyEntry> kKeys = {
         { L"Left/Right", L"Move" },
         { L"Up",         L"Rotate" },
@@ -366,17 +331,15 @@ void TetrisWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
         { L"Space",      L"Hard drop" },
         { L"P / R",      L"Pause/Reset" },
     };
-    farui::draw_hotkeys_list(cv, side, kKeys, 86.0f);
+    draw_hotkeys_list(screen, t, { side.x, side.y + 1, side.w, 5 }, kKeys);
 
     if (paused_ || game_over_) {
         farui::ModalDialog overlay;
         overlay.open = true;
-        overlay.title = game_over_ ? L" GAME OVER " : L" PAUSED ";
-        overlay.message = game_over_
-            ? (L"Score: " + std::to_wstring(score_) + L"  — Press R to restart")
-            : L"Press P to resume";
-        overlay.ok_label = game_over_ ? L" R:Restart " : L" P:Resume ";
-        overlay.draw(cv, bounds);
+        overlay.title = game_over_ ? L"GAME OVER" : L"PAUSED";
+        overlay.message = game_over_ ? L"Score: " + std::to_wstring(score_) + L". Press R to restart." : L"Press P to resume.";
+        overlay.ok_label = game_over_ ? L"R:Restart" : L"P:Resume";
+        overlay.draw(screen, t);
     }
 }
 

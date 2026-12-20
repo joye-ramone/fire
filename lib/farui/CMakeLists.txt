@@ -4,6 +4,12 @@ add_library(farui STATIC
     src/canvas.cpp
     src/window.cpp
     src/widgets.cpp
+    src/text_edit.cpp
+    src/scroll_bar.cpp
+    src/drop_list.cpp
+    src/screen.cpp
+    src/form.cpp
+    src/char_window.cpp
     src/farui.cpp
 )
 
@@ -37,5 +43,11 @@ if(FARUI_BUILD_EXAMPLES)
     target_link_libraries(farui_demo PRIVATE farui)
     if(MSVC)
         target_compile_options(farui_demo PRIVATE /W4 /utf-8 /EHsc)
+    endif()
+
+    add_executable(farui_controls WIN32 examples/controls.cpp)
+    target_link_libraries(farui_controls PRIVATE farui)
+    if(MSVC)
+        target_compile_options(farui_controls PRIVATE /W4 /utf-8 /EHsc)
     endif()
 endif()

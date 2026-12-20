@@ -140,11 +140,8 @@ std::vector<farui::InfoRow> SysInfoSampler::sample(const VolumeState& vol,
     rows.push_back({ L"Time", tbuf, -1.0f });
     rows.push_back({ L"Date", dbuf, -1.0f });
 
-    // 2. CPU %
-    float cpu = sample_cpu_percent();
-    wchar_t cpubuf[32]{};
-    swprintf_s(cpubuf, L"%.0f%%", cpu);
-    rows.push_back({ L"CPU", cpubuf, cpu });
+    // 2. CPU % (the bar shows the number)
+    rows.push_back({ L"CPU", L"", sample_cpu_percent() });
 
     // 3. RAM
     MEMORYSTATUSEX ms{};
@@ -214,9 +211,7 @@ std::vector<farui::InfoRow> SysInfoSampler::sample(const VolumeState& vol,
     // 8. Battery (laptops only)
     SYSTEM_POWER_STATUS sps{};
     if (GetSystemPowerStatus(&sps) && sps.BatteryFlag != 128 && sps.BatteryLifePercent <= 100) {
-        std::wstring bstr = std::to_wstring(sps.BatteryLifePercent) + L"%";
-        if (sps.ACLineStatus == 1) bstr += L" AC";
-        rows.push_back({ L"Battery", bstr, static_cast<float>(sps.BatteryLifePercent) });
+        rows.push_back({ L"Battery", sps.ACLineStatus == 1 ? L"AC" : L"", static_cast<float>(sps.BatteryLifePercent) });
     }
 
     // 9. Active Countdown Timer

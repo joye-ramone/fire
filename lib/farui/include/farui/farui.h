@@ -1,8 +1,12 @@
 #pragma once
 
-// Umbrella header for the Far Manager–style Win32 + Direct2D/DirectWrite UI library.
+// Umbrella header for the Far Manager–style text user interface library (Win32, Direct2D, DirectWrite).
 #include "farui/canvas.h"
+#include "farui/char_window.h"
+#include "farui/drop_list.h"
+#include "farui/form.h"
 #include "farui/rect.h"
+#include "farui/screen.h"
 #include "farui/theme.h"
 #include "farui/widgets.h"
 #include "farui/window.h"
@@ -36,7 +40,7 @@ struct ViewModel {
     int                      total_items = 0;
     int                      scroll_top = 0;
     int                      max_visible = 14;
-    float                    detail_col = 260.0f; // default X offset for aligned middle detail column
+    float                    detail_col = 260.0f; // where the middle column starts, in pixels at 96 dpi; it goes to a whole column
     std::wstring             empty_message = L"No matching items";
     std::wstring             status_text;   // bottom status bar detail line
     std::wstring             hints_text;    // centered bottom border cutout
@@ -61,14 +65,19 @@ struct Callbacks {
     std::function<void(int, bool, bool)>                on_row_click; // (row_in_view, right_btn, ctrl)
     std::function<void(int)>                            on_row_hover; // (row_in_view)
     std::function<void(bool)>                           on_modal_click; // true = OK, false = Cancel
+    // The mouse in a dialog's input box: at a place in the text, to put the caret there,
+    // to select up to there, or to select the word there.
+    enum class TextMouse { Place, Extend, Word };
+    std::function<void(size_t, TextMouse)>              on_modal_text;
     std::function<void(bool)>                           on_notice_click; // true = its button, false = its cross
+    std::function<void(int)>                            on_scroll; // the first row in view, set with the scrollbar
     std::function<void(int)>                            on_wheel;
     std::function<void()>                               on_focus_lost;
     std::function<void()>                               on_close;
     std::function<bool(UINT, WPARAM, LPARAM, LRESULT&)> on_message;
 };
 
-// High-level Far-style command palette composed from Window + Canvas + Widgets + SidePanels.
+// The launcher: a text screen with an input line, tabs, a list and a status line, and text screens beside it.
 class PopupWindow {
 public:
     PopupWindow() = default;
@@ -89,40 +98,56 @@ public:
     bool is_visible() const { return main_win_.is_visible(); }
 
 private:
-    void compute_metrics(int& out_w, int& out_h) const;
+    int  tab_at(int x, int y) const; // -1: none
+    int  row_at(int x, int y) const;
+
+    int  cols(CellSize cell) const;
+    int  rows(int cols) const;
+    void fit_font();
+    SIZE main_size();
     void update_main_size();
+    SIZE fit_panel(Window& win, SIZE cells);
+    int  panel_gap();
+    void update_panels();
     void update_help_panel();
     void update_info_panel();
     void update_notice_panel();
 
-    void paint_main(Canvas& cv, const Rect& bounds);
-    void paint_help(Canvas& cv, const Rect& bounds);
-    void paint_info(Canvas& cv, const Rect& bounds);
-    void paint_notice(Canvas& cv, const Rect& bounds);
+    void  draw_main(Screen& screen, const Theme& t);
+    void  draw_notice(Screen& screen, const Theme& t);
+    void  paint_icon(Canvas& cv);
+    Cells status_area() const;
+    int   icon_side(); // in pixels
+    int   icon_cols(); // with the space after it
 
-    Window    main_win_;
-    Window    help_win_;
-    Window    info_win_;
-    Window    notice_win_;
     Theme     theme_;
     int       base_width_ = 1040;
     int       max_visible_ = 14;
     Callbacks cb_;
     ViewModel vm_;
 
-    // Cached layout hitboxes (updated during paint_main)
-    Rect              close_rect_{};
-    Rect              list_area_{};
-    float             row_h_ = 27.0f;
-    std::vector<Rect> tab_rects_;
-    int               hovered_row_ = -1;
-    int               hovered_tab_ = -1;
-    bool              hovered_close_ = false;
-    bool              cursor_on_ = true;
-    Rect              notice_button_rect_{};
-    Rect              notice_close_rect_{};
-    bool              hovered_notice_button_ = false;
-    bool              hovered_notice_close_ = false;
+    // Where the last draw has put things, and the mouse.
+    Cells              close_area_{};
+    Cells              list_area_{};
+    ScrollBar          scroll_bar_{};
+    std::vector<Cells> tab_areas_;
+    POINT              mouse_ = kNoMouse;
+    int                hovered_row_ = -1;
+    int                hovered_tab_ = -1;
+    bool               cursor_on_ = true;
+    // The button the mouse was pressed on; it acts when the mouse is released on it too.
+    enum class Pressed { None, ModalOk, ModalCancel, ModalInput, NoticeButton };
+    Pressed            pressed_ = Pressed::None;
+    DWORD              input_press_time_ = 0; // of the last press in a dialog's input box, for double clicks
+    size_t             input_press_at_ = 0;
+    Cells              notice_button_area_{};
+    Cells              notice_close_area_{};
+    POINT              notice_mouse_ = kNoMouse;
+
+    Window main_win_;
+    Window help_win_;
+    Window info_win_;
+    Window notice_win_;
 };
 
 } // namespace farui

@@ -5,7 +5,7 @@
 
 namespace fire {
 
-// Hidden Easter egg: Far Manager–style Tetris built on farui::Window + farui::Canvas.
+// Hidden Easter egg: Far Manager–style Tetris in text. A square is two characters.
 // Runs on a native Win32 timer only while open (0% CPU when closed).
 class TetrisWindow {
 public:
@@ -35,13 +35,13 @@ private:
     bool step_down();
     void hard_drop();
     void update_timer();
-    void paint(farui::Canvas& cv, const farui::Rect& bounds);
+    void draw(farui::Screen& screen, const farui::Theme& t);
     void on_keydown(WPARAM vk, bool is_syskey);
 
     farui::Window win_;
     farui::Theme  theme_;
-    farui::Rect   close_rc_{};
-    bool          close_hovered_ = false;
+    farui::Cells  close_area_{};
+    POINT         mouse_ = farui::kNoMouse;
     bool          created_ = false;
 
     uint32_t board_[kRows][kCols]{};

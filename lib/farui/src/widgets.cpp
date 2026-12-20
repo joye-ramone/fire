@@ -2,370 +2,354 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace farui {
 
-void draw_text_input(Canvas& cv, const Rect& area,
-                     std::wstring_view query, std::wstring_view counter,
-                     std::wstring_view prompt, bool show_cursor) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    cv.fill_rect(area, t.input_bg);
+namespace {
 
-    Rect inner = area.inset(8.0f * s, 0.0f);
-    float prompt_w = std::max(20.0f * s, cv.measure_text_width(prompt, FontRole::Main) + 8.0f * s);
-    Rect prompt_rc = inner.split_left(prompt_w);
-    cv.text(prompt_rc, prompt, t.prompt_fg, FontRole::Main);
+constexpr std::wstring_view kClose = L"[\u00D7]";
 
-    if (!counter.empty()) {
-        Rect cnt_rc = inner.split_right(110.0f * s, 6.0f * s);
-        cv.text(cnt_rc, counter, t.item_dim_fg, FontRole::Small, Align::Right);
-    }
-
-    std::wstring disp;
-    disp.reserve(query.size() + 1);
-    disp.append(query);
-    if (show_cursor) disp.push_back(L'_');
-    cv.text(inner, disp, t.input_fg, FontRole::Main, Align::Left, true);
-}
-
-std::vector<Rect> draw_tab_bar(Canvas& cv, const Rect& area,
-                               const std::vector<TabItem>& tabs,
-                               int active_tab, int hovered_tab) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    std::vector<Rect> hitboxes;
-    hitboxes.reserve(tabs.size());
-
-    float hpad = std::round(6.0f * s);
-    float gap = 2.0f * s;
-    std::vector<float> text_widths;
-    text_widths.reserve(tabs.size());
-    float total_w = 0.0f;
-    for (size_t ti = 0; ti < tabs.size(); ++ti) {
-        std::wstring combined = tabs[ti].key_prefix + tabs[ti].label;
-        float text_w = cv.measure_text_width(combined, FontRole::Small);
-        text_widths.push_back(text_w);
-        total_w += text_w + hpad * 2.0f;
-        if (ti + 1 < tabs.size()) total_w += gap;
-    }
-
-    float tx = std::max(area.x + 8.0f * s, std::round(area.x + (area.w - total_w) * 0.5f));
-
-    for (int ti = 0; ti < static_cast<int>(tabs.size()); ++ti) {
-        const auto& tab = tabs[ti];
-        float text_w = text_widths[ti];
-        float tw = text_w + hpad * 2.0f;
-        Rect trc{ tx, area.y + 1.0f * s, tw, std::max(1.0f, area.h - 2.0f * s) };
-        hitboxes.push_back(trc);
-
-        bool active = (ti == active_tab);
-        if (active) {
-            cv.fill_rect(trc, t.sel_bg);
-        } else if (ti == hovered_tab) {
-            cv.stroke_rect(trc, t.prompt_fg, 1.0f);
-        }
-
-        Rect text_rc{ std::round(tx + hpad), area.y, text_w + 4.0f, area.h };
-        cv.text_prefix_accent(text_rc, tab.key_prefix, tab.label,
-                              active ? t.sel_fg : t.prompt_fg,
-                              active ? t.title_fg : t.item_dim_fg,
-                              FontRole::Small, tab.accel_idx,
-                              active ? 0xFF7070 : 0xFF5555);
-        tx += tw + gap;
-    }
-    return hitboxes;
-}
-
-void draw_list_view(Canvas& cv, const Rect& area,
-                    const std::vector<ListRow>& visible_rows,
-                    int selected_in_view, int hovered_in_view,
-                    float row_h, std::wstring_view empty_message,
-                    float detail_col) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-
-    if (visible_rows.empty()) {
-        Rect rc{ area.x + 8.0f * s, area.y, std::max(40.0f, area.w - 16.0f * s), area.h };
-        cv.text(rc, empty_message, t.item_dim_fg, FontRole::Main, Align::Center, true);
-        return;
-    }
-
-    float mnemonic_w = 24.0f * s;
-    float tag_w = 92.0f * s;
-    float default_col_w = detail_col * s;
-
-    for (int i = 0; i < static_cast<int>(visible_rows.size()); ++i) {
-        const auto& row = visible_rows[i];
-        bool is_sel = (i == selected_in_view);
-        Rect row_rc{ area.x, area.y + i * row_h, area.w, row_h };
-
-        if (is_sel) {
-            cv.fill_rect(row_rc, t.sel_bg);
-        }
-        if (i == hovered_in_view) {
-            cv.stroke_rect(row_rc, t.prompt_fg, 1.0f);
-            cv.fill_rect({ row_rc.x, row_rc.y, std::round(3.0f * s), row_rc.h }, t.match_fg);
-        }
-
-        Rect inner = row_rc.inset(8.0f * s, 0.0f);
-        Rect hk_rc = inner.split_left(mnemonic_w);
-        if (row.mnemonic != 0) {
-            wchar_t hk[2] = { row.mnemonic, 0 };
-            cv.text(hk_rc, std::wstring_view(hk, 1), t.match_fg, FontRole::Main);
-        }
-
-        if (!row.tag.empty()) {
-            Rect tag_rc = inner.split_right(tag_w, 8.0f * s);
-            cv.text(tag_rc, row.tag, is_sel ? t.sel_fg : t.item_dim_fg, FontRole::Small, Align::Right);
-        }
-
-        uint32_t row_title_rgb = is_sel ? t.sel_fg : (row.title_fg ? row.title_fg : t.item_fg);
-        if (!row.detail.empty()) {
-            float gap = 14.0f * s;
-            float title_w = cv.measure_text_width(row.title, FontRole::Main);
-            float max_title_w = inner.w * 0.65f;
-            float clamped_title_w = std::min(title_w, max_title_w);
-            float col_end = std::max(default_col_w, clamped_title_w + gap);
-            Rect title_rc{ inner.x, inner.y, std::min(inner.w, col_end - gap + 4.0f * s), inner.h };
-            cv.text_highlighted(title_rc, row.title, row.highlights,
-                                row_title_rgb, t.match_fg, FontRole::Main);
-            float detail_x = std::round(inner.x + col_end);
-            float detail_w = inner.right() - detail_x;
-            if (detail_w >= 40.0f * s) {
-                Rect detail_rc{ detail_x, inner.y, detail_w, inner.h };
-                cv.text(detail_rc, row.detail, is_sel ? t.sel_fg : t.item_dim_fg,
-                        FontRole::Small, Align::Left, true);
-            }
-        } else {
-            cv.text_highlighted(inner, row.title, row.highlights,
-                                row_title_rgb, t.match_fg, FontRole::Main);
-        }
-    }
-}
-
-void draw_table_view(Canvas& cv, const Rect& area,
-                     const std::vector<TableColumn>& columns,
-                     const std::vector<TableRow>& visible_rows,
-                     int selected_in_view, int hovered_in_view,
-                     float row_h) {
-    if (columns.empty() || area.empty()) return;
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-
-    Rect body = area;
-    Rect hdr = body.split_top(row_h);
-    cv.hline(area.left(), area.right(), hdr.bottom(), t.border);
-
-    // Header cells + vertical column dividers
-    float cx = area.x;
-    for (size_t c = 0; c < columns.size(); ++c) {
-        float cw = (c + 1 == columns.size()) ? (area.right() - cx) : std::round(area.w * columns[c].width_ratio);
-        Rect cell{ cx + 6.0f * s, hdr.y, std::max(10.0f, cw - 12.0f * s), hdr.h };
-        cv.text(cell, columns[c].header, t.title_fg, FontRole::Small, columns[c].align, true);
-        if (c > 0) {
-            cv.vline(cx, area.top(), area.bottom(), t.item_dim_fg);
-        }
-        cx += cw;
-    }
-
-    // Data rows
-    for (int i = 0; i < static_cast<int>(visible_rows.size()); ++i) {
-        float ry = body.y + 2.0f * s + i * row_h;
-        if (ry + row_h > body.bottom() + 1.0f) break;
-        bool is_sel = (i == selected_in_view);
-        Rect row_rc{ area.x, ry, area.w, row_h };
-        if (is_sel) cv.fill_rect(row_rc, t.sel_bg);
-        if (i == hovered_in_view) cv.stroke_rect(row_rc, t.prompt_fg, 1.0f);
-
-        float x = area.x;
-        const auto& cells = visible_rows[i].cells;
-        for (size_t c = 0; c < columns.size(); ++c) {
-            float cw = (c + 1 == columns.size()) ? (area.right() - x) : std::round(area.w * columns[c].width_ratio);
-            if (c < cells.size()) {
-                Rect cell{ x + 6.0f * s, ry, std::max(10.0f, cw - 12.0f * s), row_h };
-                cv.text(cell, cells[c], is_sel ? t.sel_fg : t.item_fg, FontRole::Small, columns[c].align, true);
-            }
-            x += cw;
-        }
-    }
-}
-
-void draw_key_value_list(Canvas& cv, const Rect& area,
-                         const std::vector<InfoRow>& rows, float label_width) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    float row_h = std::round((t.font_size + 4.0f) * s);
-    float bar_extra = std::round(10.0f * s);
-    float lbl_w = std::round(label_width * s);
-    float y = area.y;
-
-    for (const auto& row : rows) {
-        if (y + row_h > area.bottom() + 2.0f) break;
-        Rect r{ area.x, y, area.w, row_h };
-        Rect lrc = r.split_left(lbl_w);
-        cv.text(lrc, row.label, t.prompt_fg, FontRole::Small, Align::Left);
-        cv.text(r, row.value, t.item_fg, FontRole::Small, Align::Right, true);
-        y += row_h;
-
-        if (row.bar_pct >= 0.0f) {
-            float bar_h = std::round(7.0f * s);
-            cv.progress_bar({ area.x, std::round(y + 1.0f * s), area.w, bar_h },
-                            row.bar_pct, t.border, t.item_dim_fg);
-            y += bar_extra;
-        }
-    }
-}
-
-void draw_hotkeys_list(Canvas& cv, const Rect& area,
-                       const std::vector<HotkeyEntry>& entries, float key_width) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    float row_h = std::round((t.font_size + 3.0f) * s);
-    float kw = std::round(key_width * s);
-    float y = area.y;
-
-    for (const auto& hk : entries) {
-        if (y + row_h > area.bottom() + 2.0f) break;
-        if (hk.key == L"---") {
-            cv.section_divider(area.left(), area.right(), y + row_h * 0.5f, hk.desc);
-        } else {
-            Rect r{ area.x, y, area.w, row_h };
-            Rect krc = r.split_left(kw);
-            cv.text(krc, hk.key, t.match_fg, FontRole::Small, Align::Left);
-            cv.text(r, hk.desc, t.item_fg, FontRole::Small, Align::Left, true);
-        }
-        y += row_h;
-    }
-}
-
-void draw_status_bar(Canvas& cv, const Rect& area,
-                     std::wstring_view title, std::wstring_view tag,
-                     std::wstring_view detail_line,
-                     const IconPixels* icon, uint64_t icon_id,
-                     bool reserve_icon_slot) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    Rect inner = area.inset(8.0f * s, 0.0f);
-
-    if (reserve_icon_slot) {
-        float icon_sz = std::round(32.0f * s);
-        Rect icon_col = inner.split_left(icon_sz, 10.0f * s);
-        float iy = std::round(icon_col.y + (icon_col.h - icon_sz) * 0.5f);
-        cv.draw_icon({ icon_col.x, iy, icon_sz, icon_sz }, icon, icon_id);
-    }
-
-    float line_h = std::round(inner.h * 0.5f);
-    Rect l1 = inner.split_top(line_h);
-    Rect l2 = inner;
-
-    if (!title.empty()) {
-        std::wstring hdr(title);
-        if (!tag.empty()) { hdr += L"   "; hdr.append(tag); }
-        cv.text(l1, hdr, t.title_fg, FontRole::Small, Align::Left, true);
-    }
-    if (!detail_line.empty()) {
-        cv.text(l2, detail_line, t.item_dim_fg, FontRole::Small, Align::Left, true);
-    }
-}
-
-static std::wstring_view trim_spaces(std::wstring_view sv) {
+std::wstring_view trim_spaces(std::wstring_view sv) {
     while (!sv.empty() && sv.front() == L' ') sv.remove_prefix(1);
     while (!sv.empty() && sv.back() == L' ') sv.remove_suffix(1);
     return sv;
 }
 
-// The accelerator's place as text_highlighted wants it, or nothing.
-static std::vector<int> accel_highlight(std::wstring_view label, int accel_idx, int offset, bool disabled) {
-    if (disabled || accel_idx < 0 || accel_idx >= static_cast<int>(label.size())) return {};
-    return { offset + accel_idx };
+// A text in a line has one space on both sides.
+std::wstring spaced(std::wstring_view text) {
+    text = trim_spaces(text);
+    return text.empty() ? std::wstring() : L" " + std::wstring(text) + L" ";
 }
 
-static void draw_toggle(Canvas& cv, const Rect& area, std::wstring_view mark,
-                        std::wstring_view label, int accel_idx, bool focused, bool disabled) {
-    const auto& t = cv.theme();
-    uint32_t fg = disabled ? t.disabled_fg() : t.item_fg;
-    focused = focused && !disabled;
+// text in the middle of `middle`, but inside `room`.
+void put_in_line(Screen& screen, const Cells& middle, const Cells& room, std::wstring_view text, uint32_t fg, uint32_t bg) {
+    int w = std::min(text_cells(text), room.w);
+    if (w < 3) return;
+    int x = std::clamp(middle.x + (middle.w - w) / 2, room.x, room.right() - w);
+    screen.put(x, room.y, text, fg, bg, w);
+}
 
-    Rect rest = area;
-    Rect mark_rc = rest.split_left(cv.measure_text_width(mark, FontRole::Main),
-                                   cv.measure_text_width(L" ", FontRole::Main));
-    if (focused) {
-        float h = std::min(area.h, std::round((t.font_size + 4.0f) * cv.dpi_scale()));
-        cv.fill_rect({ mark_rc.x, std::round(area.y + (area.h - h) * 0.5f), mark_rc.w, h }, t.focus_bg());
+uint32_t row_bg(const Theme& t, bool selected, bool hovered) {
+    return selected ? t.sel_bg : (hovered ? t.hover_bg(t.bg) : t.bg);
+}
+
+} // namespace
+
+// ---- Frames and lines
+
+Cells frame_close_area(const Cells& area) {
+    int w = static_cast<int>(kClose.size());
+    return { area.right() - 2 - w, area.y, w, 1 };
+}
+
+Cells draw_frame(Screen& screen, const Theme& t, const Cells& area, const FrameText& text) {
+    screen.fill(area, U' ', t.item_fg, t.bg);
+    screen.frame(area, Frame::Double, t.border, t.bg);
+    Cells top{ area.x + 1, area.y, area.w - 2, 1 };
+    Cells room = top;
+
+    std::wstring title = spaced(text.title), badge = spaced(text.badge);
+    if (!badge.empty()) {
+        int title_x = top.x + (top.w - text_cells(title)) / 2;
+        if (!text.short_badge.empty() && top.x + 2 + text_cells(badge) > title_x) badge = spaced(text.short_badge);
+        int end = screen.put(top.x + 1, top.y, badge, t.hint_fg, t.bg, top.w - 8);
+        room = { end + 1, top.y, top.right() - end - 1, 1 };
     }
-    cv.text(mark_rc, mark, focused ? t.focus_fg() : fg, FontRole::Main);
-    cv.text_highlighted(rest, label, accel_highlight(label, accel_idx, 0, disabled), fg, t.match_fg, FontRole::Main);
-}
-
-void draw_checkbox(Canvas& cv, const Rect& area, bool checked,
-                   std::wstring_view label, int accel_idx, bool focused, bool disabled) {
-    draw_toggle(cv, area, checked ? L"[x]" : L"[ ]", label, accel_idx, focused, disabled);
-}
-
-void draw_radio(Canvas& cv, const Rect& area, bool selected,
-                std::wstring_view label, int accel_idx, bool focused, bool disabled) {
-    draw_toggle(cv, area, selected ? L"(\u2022)" : L"( )", label, accel_idx, focused, disabled);
-}
-
-static std::wstring button_text(std::wstring_view label, bool is_default) {
-    std::wstring text = is_default ? L"{ " : L"[ ";
-    text.append(trim_spaces(label));
-    text.append(is_default ? L" }" : L" ]");
-    return text;
-}
-
-float button_width(Canvas& cv, std::wstring_view label) {
-    // Braces and brackets differ in width in a proportional font.
-    return std::max(cv.measure_text_width(button_text(label, true), FontRole::Main),
-                    cv.measure_text_width(button_text(label, false), FontRole::Main)) +
-           16.0f * cv.dpi_scale();
-}
-
-void draw_button(Canvas& cv, const Rect& area, std::wstring_view label,
-                 const ButtonState& state, int accel_idx) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    bool focused = state.focused && !state.disabled;
-
-    float h = std::min(area.h, std::round((t.font_size + 6.0f) * s));
-    Rect face{ area.x, std::round(area.y + (area.h - h) * 0.5f), area.w, h };
-    if (focused) cv.fill_rect(face, t.focus_bg());
-    if (state.hovered && !state.disabled) cv.stroke_rect(face, t.prompt_fg, 1.0f);
-
-    std::wstring_view trimmed = trim_spaces(label);
-    int leading = trimmed.empty() ? 0 : static_cast<int>(trimmed.data() - label.data());
-    std::wstring text = button_text(label, state.is_default);
-    float tw = cv.measure_text_width(text, FontRole::Main);
-    float tx = std::round(face.x + std::max(0.0f, face.w - tw) * 0.5f);
-    cv.text_highlighted({ tx, face.y, face.right() - tx, face.h }, text,
-                        accel_highlight(trimmed, accel_idx - leading, 2, state.disabled),
-                        state.disabled ? t.disabled_fg() : (focused ? t.focus_fg() : t.item_fg),
-                        t.match_fg, FontRole::Main);
-}
-
-void draw_progress(Canvas& cv, const Rect& area, float percent_0_to_100, bool show_percent) {
-    if (area.empty()) return;
-    const auto& t = cv.theme();
-    float pct = std::clamp(percent_0_to_100, 0.0f, 100.0f);
-    Rect bar = area;
-    if (show_percent) {
-        std::wstring num = std::to_wstring(static_cast<int>(pct));
-        Rect num_rc = bar.split_right(cv.measure_text_width(L" 100%", FontRole::Main));
-        cv.text(num_rc, num + L"%", t.item_fg, FontRole::Main, Align::Right);
+    Cells close{};
+    if (text.close) {
+        close = frame_close_area(area);
+        bool hovered = close.contains(text.mouse.x, text.mouse.y);
+        screen.put(close.x, close.y, kClose, t.border, hovered ? t.hover_bg(t.bg) : t.bg);
+        room.w = close.x - 1 - room.x;
     }
-    float cell = cv.measure_text_width(L"0", FontRole::Main);
-    if (cell <= 0.0f) return;
-    // Whole cells, rounded down: the bar is full only at 100%.
-    float cells = std::floor(bar.w / cell);
-    if (cells < 1.0f) return;
-    float filled = std::floor(cells * pct / 100.0f);
-    bar.w = cells * cell;
-    cv.progress_bar(bar, filled / cells * 100.0f, t.item_fg, t.item_dim_fg);
+    put_in_line(screen, top, room, title, t.title_fg, t.bg);
+    Cells low{ area.x + 1, area.bottom() - 1, area.w - 2, 1 };
+    put_in_line(screen, low, low, spaced(text.hints), t.hint_fg, t.bg);
+    return close;
 }
 
-// Breaks text into lines at '\n' and, where a line is too wide, between words.
-static std::vector<std::wstring> wrap_lines(Canvas& cv, std::wstring_view text, float width, FontRole role) {
+void draw_dialog_margin(Screen& screen, const Theme& t, const Cells& frame) {
+    Cells outer = frame.inset(-kDialogMarginX, -kDialogMarginY);
+    screen.shadow({ outer.right(), outer.y + 1, 2, outer.h });
+    screen.shadow({ outer.x + 2, outer.bottom(), outer.w - 2, 1 });
+    screen.fill(outer, U' ', t.item_fg, t.bg);
+}
+
+void draw_line(Screen& screen, const Theme& t, const Cells& at, std::wstring_view title) {
+    screen.fill(at, U'\u2500', t.border, t.bg);
+    put_in_line(screen, at, at, spaced(title), t.item_fg, t.bg);
+}
+
+void draw_separator(Screen& screen, const Theme& t, const Cells& frame, int y, std::wstring_view title) {
+    draw_line(screen, t, { frame.x, y, frame.w, 1 }, title);
+    screen.put_char(frame.x, y, U'\u255F', t.border, t.bg);
+    screen.put_char(frame.right() - 1, y, U'\u2562', t.border, t.bg);
+}
+
+void put_aligned(Screen& screen, const Cells& row, std::wstring_view text, Align align, uint32_t fg, uint32_t bg) {
+    int free = row.w - std::min(text_cells(text), row.w);
+    int skip = align == Align::Left ? 0 : (align == Align::Right ? free : free / 2);
+    screen.put(row.x + skip, row.y, text, fg, bg, row.w - skip);
+}
+
+ScrollBar draw_scroll_bar(Screen& screen, const Theme& t, const Cells& at, int total, int visible, int top) {
+    if (visible <= 0 || total <= visible || at.h < 3) return {};
+    Cells track{ at.x, at.y + 1, 1, at.h - 2 };
+    auto part = [](int a, int b, int c) { return static_cast<int>(static_cast<int64_t>(a) * b / c); };
+    int thumb_h = std::clamp(part(track.h, visible, total), 1, std::max(1, track.h - 1));
+    int way = track.h - thumb_h, last = total - visible;
+    top = std::clamp(top, 0, last);
+    int thumb_y = static_cast<int>((static_cast<int64_t>(top) * way + last / 2) / last);
+    if (top > 0 && top < last && way > 1) thumb_y = std::clamp(thumb_y, 1, way - 1); // the ends are the ends
+    Cells thumb{ track.x, track.y + thumb_y, 1, thumb_h };
+    screen.put_char(at.x, at.y, U'\u25B2', t.border, t.bg);
+    screen.fill(track, U'\u2591', t.border, t.bg);
+    screen.fill(thumb, U'\u2588', t.border, t.bg);
+    screen.put_char(at.x, at.bottom() - 1, U'\u25BC', t.border, t.bg);
+    auto rect = [](const Cells& c) {
+        return Rect{ static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.w), static_cast<float>(c.h) };
+    };
+    return { rect({ at.x, at.y, 1, at.h }), rect(track), rect(thumb), total, visible, top };
+}
+
+// ---- The launcher's rows
+
+void draw_text_input(Screen& screen, const Theme& t, const Cells& row, std::wstring_view prompt,
+                     std::wstring_view query, std::wstring_view counter, bool show_cursor) {
+    screen.fill(row, U' ', t.input_fg, t.input_bg);
+    int x = screen.put(row.x + 1, row.y, prompt, t.prompt_fg, t.input_bg) + 1;
+    int right = row.right() - 1;
+    if (!counter.empty()) {
+        int w = text_cells(counter);
+        screen.put(right - w, row.y, counter, t.item_dim_fg, t.input_bg);
+        right -= w + 2;
+    }
+    // What does not fit is out of view on the left: the cursor is at the end.
+    int room = std::max(1, right - x - 1);
+    while (text_cells(query) > room) query.remove_prefix(std::max<size_t>(1, text_index_at_cell(query, 1)));
+    x = screen.put(x, row.y, query, t.input_fg, t.input_bg, room);
+    if (show_cursor) screen.cursor(x, row.y);
+}
+
+std::vector<Cells> draw_tab_bar(Screen& screen, const Theme& t, const Cells& row,
+                                const std::vector<TabItem>& tabs, int active_tab, int hovered_tab) {
+    std::vector<Cells> places;
+    places.reserve(tabs.size());
+    int x = 0;
+    for (const TabItem& tab : tabs) { // a space on both sides of the text
+        int w = text_cells(tab.key_prefix) + text_cells(tab.label) + 2;
+        places.push_back({ x, row.y, w, 1 });
+        x += w;
+    }
+    int shift = row.x + std::max(0, (row.w - x) / 2);
+    if (x > row.w && active_tab >= 0 && active_tab < static_cast<int>(tabs.size())) {
+        shift -= std::max(0, places[active_tab].right() - row.w);
+    }
+    for (int i = 0; i < static_cast<int>(tabs.size()); ++i) {
+        const TabItem& tab = tabs[i];
+        Cells& at = places[i];
+        at.x += shift;
+        if (at.x < row.x || at.right() > row.right()) {
+            at = {};
+            continue;
+        }
+        bool active = i == active_tab;
+        uint32_t bg = row_bg(t, active, i == hovered_tab);
+        screen.fill(at, U' ', t.item_fg, bg);
+        int tx = screen.put(at.x + 1, at.y, tab.key_prefix, active ? t.sel_fg : t.prompt_fg, bg);
+        int accel[] = { tab.accel_idx };
+        screen.put_marked(tx, at.y, tab.label, accel, active ? t.title_fg : t.item_dim_fg,
+                          active ? 0xFF7070 : 0xFF5555, bg);
+    }
+    return places;
+}
+
+void draw_list_view(Screen& screen, const Theme& t, const Cells& area, const std::vector<ListRow>& visible_rows,
+                    int selected_in_view, int hovered_in_view, std::wstring_view empty_message, int detail_col) {
+    if (visible_rows.empty()) {
+        put_aligned(screen, { area.x + 1, area.y + area.h / 2, area.w - 2, 1 }, empty_message, Align::Center,
+                    t.item_dim_fg, t.bg);
+        return;
+    }
+    for (int i = 0; i < std::min(static_cast<int>(visible_rows.size()), area.h); ++i) {
+        const ListRow& row = visible_rows[i];
+        bool selected = i == selected_in_view;
+        int y = area.y + i;
+        uint32_t bg = row_bg(t, selected, i == hovered_in_view);
+        uint32_t dim = selected ? t.sel_fg : t.item_dim_fg;
+        uint32_t fg = selected ? t.sel_fg : (row.title_fg ? row.title_fg : t.item_fg);
+        screen.fill({ area.x, y, area.w, 1 }, U' ', fg, bg);
+
+        if (row.mnemonic != 0) screen.put(area.x + 1, y, std::wstring_view(&row.mnemonic, 1), t.match_fg, bg);
+        int x = area.x + 3, right = area.right() - 1;
+        if (!row.tag.empty()) {
+            int w = std::min(text_cells(row.tag), std::max(0, (right - x) / 2));
+            screen.put(right - w, y, row.tag, dim, bg, w);
+            right -= w + 2;
+        }
+        int room = std::max(0, right - x), title_w = room;
+        if (!row.detail.empty()) {
+            int column = std::max(detail_col, std::min(text_cells(row.title), room * 65 / 100) + 2);
+            if (room - column >= 5) { // enough to say something
+                title_w = column - 2;
+                screen.put(x + column, y, row.detail, dim, bg, room - column);
+            }
+        }
+        screen.put_marked(x, y, row.title, row.highlights, fg, t.match_fg, bg, title_w);
+    }
+}
+
+void draw_status_bar(Screen& screen, const Theme& t, const Cells& area, std::wstring_view title,
+                     std::wstring_view tag, std::wstring_view detail_line, int icon_cols) {
+    int x = area.x + 1 + icon_cols, room = area.right() - 1 - x;
+    if (!title.empty()) {
+        std::wstring line(title);
+        if (!tag.empty()) line.append(L"   ").append(tag);
+        screen.put(x, area.y, line, t.title_fg, t.bg, room);
+    }
+    screen.put(x, area.y + 1, detail_line, t.item_dim_fg, t.bg, room);
+}
+
+// ---- Lists
+
+void draw_table_view(Screen& screen, const Theme& t, const Cells& area, const std::vector<TableColumn>& columns,
+                     const std::vector<TableRow>& visible_rows, int selected_in_view, int hovered_in_view) {
+    if (columns.empty() || area.h < 3) return;
+    std::vector<Cells> at; // with a line before each but the first
+    int x = area.x;
+    for (size_t c = 0; c < columns.size(); ++c) {
+        bool last = c + 1 == columns.size();
+        int w = last ? area.right() - x : static_cast<int>(std::round(static_cast<float>(area.w) * columns[c].width_ratio));
+        at.push_back({ c ? x + 1 : x, area.y, c ? w - 1 : w, 1 });
+        x += w;
+    }
+    draw_line(screen, t, { area.x, area.y + 1, area.w, 1 });
+    for (size_t c = 0; c < columns.size(); ++c) {
+        put_aligned(screen, at[c].inset(1, 0), columns[c].header, Align::Center, t.title_fg, t.bg);
+        if (c == 0) continue;
+        screen.fill({ at[c].x - 1, area.y, 1, area.h }, U'\u2502', t.border, t.bg);
+        screen.put_char(at[c].x - 1, area.y + 1, U'\u253C', t.border, t.bg);
+    }
+    for (int i = 0; i < std::min(static_cast<int>(visible_rows.size()), area.h - 2); ++i) {
+        uint32_t bg = row_bg(t, i == selected_in_view, i == hovered_in_view);
+        uint32_t fg = i == selected_in_view ? t.sel_fg : t.item_fg;
+        for (size_t c = 0; c < columns.size(); ++c) {
+            Cells cell = at[c];
+            cell.y = area.y + 2 + i;
+            screen.fill(cell, U' ', fg, bg);
+            if (c >= visible_rows[i].cells.size()) continue;
+            put_aligned(screen, cell.inset(1, 0), visible_rows[i].cells[c], columns[c].align, fg, bg);
+        }
+    }
+}
+
+Cells key_value_list_size(const std::vector<InfoRow>& rows) {
+    Cells size;
+    for (const InfoRow& row : rows) {
+        size.w = std::max(size.w, text_cells(row.label) + 1 + text_cells(row.value));
+        size.h += row.bar_pct >= 0.0f ? 2 : 1;
+    }
+    return size;
+}
+
+void draw_key_value_list(Screen& screen, const Theme& t, const Cells& area, const std::vector<InfoRow>& rows) {
+    int y = area.y;
+    for (const InfoRow& row : rows) {
+        if (y >= area.bottom()) return;
+        int x = screen.put(area.x, y, row.label, t.prompt_fg, t.bg, area.w) + 1;
+        put_aligned(screen, { x, y, area.right() - x, 1 }, row.value, Align::Right, t.item_fg, t.bg);
+        ++y;
+        if (row.bar_pct < 0.0f) continue;
+        if (y >= area.bottom()) return;
+        draw_progress(screen, t, { area.x, y++, area.w, 1 }, row.bar_pct);
+    }
+}
+
+static int hotkeys_key_width(const std::vector<HotkeyEntry>& entries) {
+    int w = 0;
+    for (const HotkeyEntry& e : entries) {
+        if (e.key != L"---") w = std::max(w, text_cells(e.key));
+    }
+    return w + 1;
+}
+
+Cells hotkeys_list_size(const std::vector<HotkeyEntry>& entries) {
+    Cells size{ 0, 0, 0, static_cast<int>(entries.size()) };
+    for (const HotkeyEntry& e : entries) size.w = std::max(size.w, text_cells(e.desc));
+    size.w += hotkeys_key_width(entries);
+    return size;
+}
+
+void draw_hotkeys_list(Screen& screen, const Theme& t, const Cells& area, const std::vector<HotkeyEntry>& entries) {
+    int desc = hotkeys_key_width(entries);
+    for (int i = 0; i < std::min(static_cast<int>(entries.size()), area.h); ++i) {
+        int y = area.y + i;
+        if (entries[i].key == L"---") {
+            draw_line(screen, t, { area.x, y, area.w, 1 }, entries[i].desc);
+        } else {
+            screen.put(area.x, y, entries[i].key, t.match_fg, t.bg, area.w);
+            screen.put(area.x + desc, y, entries[i].desc, t.item_fg, t.bg, area.w - desc);
+        }
+    }
+}
+
+// ---- Text
+
+void draw_text_view(Screen& screen, const Theme& t, const Cells& area, const TextView& view) {
+    int text_x = area.x + (view.number_w > 0 ? view.number_w + 1 : 0);
+    int room = area.right() - text_x;
+    if (room <= 0) return;
+    int y = area.y;
+    for (size_t i = 0; i < view.lines.size() && y < area.bottom(); ++i) {
+        const std::wstring& line = view.lines[i];
+        int index = view.first + static_cast<int>(i);
+        bool found = index == view.found;
+        uint32_t bg = found ? t.sel_bg : t.bg;
+        uint32_t fg = found ? t.sel_fg : (view.color ? view.color(line) : t.item_fg);
+        std::wstring_view rest = line;
+        bool first = true;
+        do {
+            screen.fill({ area.x, y, area.w, 1 }, U' ', fg, bg);
+            if (first && view.number_w > 0) {
+                put_aligned(screen, { area.x, y, view.number_w, 1 }, std::to_wstring(index + 1), Align::Right,
+                            found ? t.sel_fg : t.item_dim_fg, bg);
+            }
+            first = false;
+            std::wstring_view part = rest;
+            if (view.wrap) part = rest.substr(0, text_index_at_cell(rest, std::max(2, room)));
+            screen.put(text_x, y++, part, fg, bg, room);
+            rest.remove_prefix(part.size());
+        } while (!rest.empty() && y < area.bottom());
+    }
+}
+
+void draw_header_line(Screen& screen, const Theme& t, const Cells& row, std::wstring_view text, std::wstring_view news) {
+    screen.fill(row, U' ', t.prompt_fg, t.input_bg);
+    int right = row.right() - 1;
+    if (!news.empty()) {
+        int w = text_cells(news);
+        screen.put(right - w, row.y, news, t.match_fg, t.input_bg);
+        right -= w + 2;
+    }
+    screen.put(row.x + 1, row.y, text, t.prompt_fg, t.input_bg, right - row.x - 1);
+}
+
+void draw_find_line(Screen& screen, const Theme& t, const Cells& row, std::wstring_view query, int found_line) {
+    uint32_t bg = t.field_bg();
+    screen.fill(row, U' ', t.match_fg, bg);
+    int x = screen.put(row.x + 1, row.y, L"Find: ", t.prompt_fg, bg);
+    x = screen.put(x, row.y, query, t.match_fg, bg, std::max(1, row.right() - 2 - x));
+    screen.cursor(x, row.y);
+    if (query.empty()) return;
+    std::wstring info = found_line < 0 ? std::wstring(L"[No match]")
+                                       : L"[Line " + std::to_wstring(found_line + 1) + L"  Enter/F3:Next]";
+    x += 3;
+    screen.put(x, row.y, info, t.item_dim_fg, bg, row.right() - 1 - x);
+}
+
+std::vector<std::wstring> wrap_text(std::wstring_view text, int cells) {
+    cells = std::max(2, cells);
     std::vector<std::wstring> lines;
     for (size_t pos = 0; pos <= text.size();) {
         size_t end = std::min(text.find(L'\n', pos), text.size());
@@ -373,14 +357,18 @@ static std::vector<std::wstring> wrap_lines(Canvas& cv, std::wstring_view text, 
         std::wstring line;
         while (!rest.empty()) {
             size_t sp = std::min(rest.find(L' '), rest.size());
-            std::wstring word(rest.substr(0, sp));
-            std::wstring longer = line.empty() ? word : line + L" " + word;
-            if (!line.empty() && cv.measure_text_width(longer, role) > width) {
+            std::wstring_view word = rest.substr(0, sp);
+            if (!line.empty() && text_cells(line) + 1 + text_cells(word) > cells) {
                 lines.push_back(std::move(line));
-                line = std::move(word);
-            } else {
-                line = std::move(longer);
+                line.clear();
             }
+            if (!line.empty()) line += L' ';
+            while (text_cells(word) > cells) { // it is at the start of a line
+                size_t fit = text_index_at_cell(word, cells);
+                lines.emplace_back(word.substr(0, fit));
+                word.remove_prefix(fit);
+            }
+            line.append(word);
             rest.remove_prefix(std::min(sp + 1, rest.size()));
         }
         lines.push_back(std::move(line));
@@ -389,89 +377,132 @@ static std::vector<std::wstring> wrap_lines(Canvas& cv, std::wstring_view text, 
     return lines;
 }
 
-void ModalDialog::draw(Canvas& cv, const Rect& window_bounds) {
+// ---- Controls
+
+int button_cells(std::wstring_view label) {
+    return text_cells(trim_spaces(label)) + 4; // "{ " and " }"
+}
+
+void draw_button(Screen& screen, const Theme& t, int x, int y, std::wstring_view label,
+                 const ButtonState& state, int accel_idx, uint32_t accel_fg) {
+    bool focused = state.focused && !state.disabled;
+    uint32_t fg = state.disabled ? t.disabled_fg() : (focused ? t.focus_fg() : t.item_fg);
+    uint32_t bg = focused ? t.focus_bg() : (state.hovered && !state.disabled ? t.hover_bg(t.bg) : t.bg);
+    int accel[] = { accel_idx };
+    x = screen.put(x, y, state.is_default ? L"{ " : L"[ ", fg, bg);
+    x = screen.put_marked(x, y, trim_spaces(label), accel, fg, state.disabled ? fg : accel_fg, bg);
+    screen.put(x, y, state.is_default ? L" }" : L" ]", fg, bg);
+}
+
+void draw_text_edit(Screen& screen, const Theme& t, const Cells& at, const TextEdit& edit, int& scroll,
+                    const EditState& state) {
+    uint32_t fg = state.disabled ? t.disabled_fg() : t.input_fg;
+    uint32_t bg = state.hovered ? t.hover_bg(t.field_bg()) : t.field_bg();
+    screen.fill(at, U' ', fg, bg);
+    std::wstring_view text = edit.text;
+    int caret = text_cells(text.substr(0, edit.caret));
+    scroll = std::clamp(scroll, std::max(0, caret - at.w + 1), caret);
+    scroll = std::min(scroll, std::max(0, text_cells(text) - at.w + 1)); // the caret has room after the text
+    size_t first = text_index_at_cell(text, scroll);
+    size_t end = text_index_at_cell(text, scroll + at.w);
+    int x = at.x + text_cells(text.substr(0, first)) - scroll;
+    auto part = [&](size_t from, size_t to, uint32_t pfg, uint32_t pbg) {
+        from = std::clamp(from, first, end);
+        to = std::clamp(to, first, end);
+        if (from < to) x = screen.put(x, at.y, text.substr(from, to - from), pfg, pbg);
+    };
+    size_t sel_a = state.focused ? edit.sel_begin() : 0, sel_b = state.focused ? edit.sel_end() : 0;
+    part(first, std::max(first, sel_a), fg, bg);
+    part(sel_a, sel_b, t.focus_fg(), t.focus_bg());
+    part(std::max(first, sel_b), end, fg, bg);
+    if (state.focused && state.cursor_on) screen.cursor(at.x + caret - scroll, at.y);
+}
+
+size_t text_edit_index_at(const Cells& at, const TextEdit& edit, int scroll, int x) {
+    return text_index_at_cell(edit.text, std::max(0, x - at.x + scroll));
+}
+
+void draw_progress(Screen& screen, const Theme& t, const Cells& at, float percent_0_to_100) {
+    float pct = std::clamp(percent_0_to_100, 0.0f, 100.0f);
+    int bar = std::max(0, at.w - 5);
+    int full = static_cast<int>(static_cast<float>(bar) * pct / 100.0f);
+    screen.fill({ at.x, at.y, full, 1 }, U'\u2588', t.item_fg, t.bg);
+    screen.fill({ at.x + full, at.y, bar - full, 1 }, U'\u2591', t.item_dim_fg, t.bg);
+    put_aligned(screen, { at.x + bar, at.y, at.w - bar, 1 }, std::to_wstring(static_cast<int>(pct)) + L"%",
+                Align::Right, t.item_fg, t.bg);
+}
+
+int focus_next(std::span<const FocusItem> items, int current, int dir, bool skip_groups) {
+    int n = static_cast<int>(items.size());
+    for (int i = 1; i < n; ++i) {
+        int at = (current + dir * i % n + n) % n;
+        const FocusItem& it = items[at];
+        if (it.disabled || (skip_groups && it.group != 0 && !it.selected)) continue;
+        return at;
+    }
+    return current;
+}
+
+// ---- ModalDialog
+
+void ModalDialog::move_focus(int dir) {
+    int first = is_input ? kInput : 0;
+    int count = (cancel_label.empty() ? 1 : 2) - first;
+    focused_btn = first + (focused_btn - first + dir + count) % count;
+}
+
+std::vector<std::wstring> ModalDialog::lines(int window_cols) const {
+    bool several = message.find(L'\n') != std::wstring::npos;
+    return wrap_text(message, std::clamp(window_cols - kDialogExtraCols - 4, 16, several ? 66 : 56));
+}
+
+Cells ModalDialog::size(int window_cols) const {
+    auto text = lines(window_cols);
+    int buttons = button_cells(ok_label) + (cancel_label.empty() ? 0 : 1 + button_cells(cancel_label));
+    int w = std::max({ is_input ? 50 : 30, buttons, text_cells(title) });
+    for (const auto& line : text) w = std::max(w, text_cells(line));
+    w = std::max(buttons, std::min(w, window_cols - kDialogExtraCols - 4));
+    int rows = static_cast<int>(text.size()) + (is_input ? 1 : 0) + 2; // and the line and the buttons
+    return { 0, 0, w + 4 + kDialogExtraCols, rows + 2 + kDialogExtraRows };
+}
+
+void ModalDialog::draw(Screen& screen, const Theme& theme, bool cursor_on, POINT mouse) {
     if (!open) return;
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
+    const Theme t = warning ? theme.warning() : theme;
+    auto text = lines(screen.cols());
+    Cells sz = size(screen.cols());
+    sz.w -= kDialogExtraCols;
+    sz.h -= kDialogExtraRows;
+    Cells box{ (screen.cols() - sz.w) / 2, (screen.rows() - sz.h) / 2, sz.w, sz.h };
+    draw_dialog_margin(screen, t, box);
+    draw_frame(screen, t, box, { .title = title });
 
-    // Dim backdrop
-    cv.fill_rect(window_bounds, 0x000000, 0.65f);
-
-    const Theme window_theme = t; // t is the canvas's own: it changes with set_colors
-    if (warning) cv.set_colors(window_theme.warning());
-
-    bool several = !is_input && message.find(L'\n') != std::wstring::npos;
-    float dw = std::min(window_bounds.w - 40.0f * s, std::round((several ? 660.0f : (is_input ? 540.0f : 460.0f)) * s));
-    float dh = std::round((is_input ? 176.0f : 138.0f) * s);
-    std::vector<std::wstring> lines;
-    float line_h = std::round((t.font_size + 3.0f) * s);
-    if (several) {
-        float frame = std::round((t.font_size * 0.65f + 5.0f) * s) * 2.0f;
-        lines = wrap_lines(cv, message, dw - frame - 20.0f * s, FontRole::Small);
-        dh = std::min(window_bounds.h, std::round(frame + 56.0f * s + lines.size() * line_h));
+    Cells row{ box.x + 2, box.y + 1, box.w - 4, 1 };
+    Align align = text.size() > 1 || is_input ? Align::Left : Align::Center;
+    for (const auto& line : text) {
+        put_aligned(screen, row, line, align, t.item_fg, t.bg);
+        ++row.y;
     }
-    Rect dlg{
-        std::round(window_bounds.x + (window_bounds.w - dw) * 0.5f),
-        std::round(window_bounds.y + (window_bounds.h - dh) * 0.5f),
-        dw, dh
-    };
-
-    cv.fill_rect(dlg, t.bg);
-    auto box = cv.double_box(dlg, title);
-    Rect inner = box.inner.inset(10.0f * s, 8.0f * s);
-
-    // Far Manager style horizontal divider above "{ OK }  [ Cancel ]" button strip
-    Rect btn_row = inner.split_bottom(std::round(28.0f * s), 10.0f * s);
-    cv.hline(box.inner.left(), box.inner.right(), btn_row.top() - 5.0f * s, t.border);
-
+    input_area = {};
     if (is_input) {
-        Rect lbl_rc = inner.split_top(std::round(24.0f * s), 6.0f * s);
-        cv.text(lbl_rc, message, t.item_fg, FontRole::Small, Align::Left, true);
-        Rect inp_rc = inner.split_top(std::round(30.0f * s));
-        cv.fill_rect(inp_rc, t.input_bg);
-        cv.stroke_rect(inp_rc, t.prompt_fg, 1.0f);
-        cv.text(inp_rc.inset(8.0f * s, 0.0f), input_text + L"_", t.input_fg, FontRole::Main, Align::Left, true);
-    } else if (several) {
-        for (const auto& line : lines) {
-            cv.text(inner.split_top(line_h), line, t.item_fg, FontRole::Small, Align::Left, true);
-        }
-    } else {
-        cv.text(inner, message, t.item_fg, FontRole::Main, Align::Center, true);
+        input_area = row;
+        draw_text_edit(screen, t, row, input, input_scroll,
+                       { .focused = focused_btn == kInput, .hovered = row.contains(mouse.x, mouse.y), .cursor_on = cursor_on });
+        ++row.y;
     }
+    draw_separator(screen, t, box, row.y++);
 
-    // In an input dialog the text has the focus, not a button.
-    auto state = [&](int btn) {
-        return ButtonState{ .is_default = default_btn == btn, .focused = !is_input && focused_btn == btn };
+    int ok_w = button_cells(ok_label), cancel_w = cancel_label.empty() ? 0 : button_cells(cancel_label);
+    int all = ok_w + (cancel_w ? cancel_w + 1 : 0);
+    ok_area = { row.x + (row.w - all) / 2, row.y, ok_w, 1 };
+    cancel_area = cancel_w ? Cells{ ok_area.right() + 1, row.y, cancel_w, 1 } : Cells{};
+    auto button = [&](int index, const Cells& at, std::wstring_view label) {
+        if (at.empty()) return;
+        draw_button(screen, t, at.x, at.y, label, { .is_default = default_btn == index, .focused = focused_btn == index,
+                                                    .hovered = at.contains(mouse.x, mouse.y) });
     };
-    float ok_w = button_width(cv, ok_label);
-    if (cancel_label.empty()) {
-        ok_rect = { std::round(btn_row.x + (btn_row.w - ok_w) * 0.5f), btn_row.y, ok_w, btn_row.h };
-        cancel_rect = {};
-        draw_button(cv, ok_rect, ok_label, { .is_default = true, .focused = !is_input });
-    } else {
-        float cn_w = button_width(cv, cancel_label);
-        float gap = std::round(14.0f * s);
-        float bx = std::round(btn_row.x + (btn_row.w - (ok_w + cn_w + gap)) * 0.5f);
-        ok_rect     = { bx, btn_row.y, ok_w, btn_row.h };
-        cancel_rect = { bx + ok_w + gap, btn_row.y, cn_w, btn_row.h };
-        draw_button(cv, ok_rect, ok_label, state(0));
-        draw_button(cv, cancel_rect, cancel_label, state(1));
-    }
-    if (warning) cv.set_colors(window_theme);
-}
-
-SplitPane SplitPane::horizontal(const Rect& area, float ratio, float gap) {
-    float left_w = std::round(area.w * std::clamp(ratio, 0.1f, 0.9f));
-    Rect r = area;
-    Rect first = r.split_left(left_w, gap);
-    return { first, r, first.right() + gap * 0.5f };
-}
-
-SplitPane SplitPane::vertical(const Rect& area, float ratio, float gap) {
-    float top_h = std::round(area.h * std::clamp(ratio, 0.1f, 0.9f));
-    Rect r = area;
-    Rect first = r.split_top(top_h, gap);
-    return { first, r, first.bottom() + gap * 0.5f };
+    button(0, ok_area, ok_label);
+    button(1, cancel_area, cancel_label);
 }
 
 } // namespace farui

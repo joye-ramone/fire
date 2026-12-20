@@ -200,21 +200,14 @@ void FileViewerWindow::open(HINSTANCE hinst,
 
     if (!created_) {
         farui::WindowEvents ev;
-        ev.on_paint = [this](farui::Canvas& cv, const farui::Rect& r) { paint(cv, r); };
+        ev.on_draw = [this](farui::Screen& screen, const farui::Theme& t) { draw(screen, t); };
+        ev.on_paint = [this](farui::Canvas& cv) { paint_image(cv); };
         ev.on_keydown = [this](WPARAM vk, bool, bool) { on_keydown(vk); };
         ev.on_char = [this](wchar_t ch) { on_char(ch); };
-        ev.on_mouse_leave = [this]() {
-            if (close_hovered_) { close_hovered_ = false; win_.invalidate(); }
-        };
-        ev.on_mouse_move = [this](int x, int y) {
-            bool ch = close_rc_.contains(static_cast<float>(x), static_cast<float>(y));
-            if (ch != close_hovered_) { close_hovered_ = ch; win_.invalidate(); }
-            SetCursor(LoadCursorW(nullptr, ch ? IDC_HAND : IDC_ARROW));
-        };
+        ev.on_mouse_leave = [this]() { mouse_ = farui::kNoMouse; win_.invalidate(); };
+        ev.on_mouse_move = [this](int x, int y) { mouse_ = { x, y }; win_.invalidate(); };
         ev.on_mouse_down = [this](int x, int y, bool right, bool) {
-            if (!right && close_rc_.contains(static_cast<float>(x), static_cast<float>(y))) {
-                close();
-            }
+            if (!right && close_area_.contains(x, y)) close();
         };
         ev.on_wheel = [this](int delta) {
             std::lock_guard<std::mutex> lock(state_->mtx);
@@ -234,6 +227,8 @@ void FileViewerWindow::open(HINSTANCE hinst,
             return false;
         };
 
+        farui::add_scrollbar_mouse(win_, ev, scroll_bar_, [this](int top) { on_scroll(top); });
+
         if (!win_.create(hinst, L"FireFileViewerClass", L"Fire Viewer",
                          farui::WindowMode::App, 1120, 720, std::move(ev), nullptr, 101)) {
             return;
@@ -243,9 +238,10 @@ void FileViewerWindow::open(HINSTANCE hinst,
 
     win_.set_theme(theme_);
     win_.set_topmost(topmost);
+    win_.move_to_cursor_monitor();
     float s = win_.dpi_scale();
-    win_.show_centered(static_cast<int>(std::round(1120.0f * s)),
-                       static_cast<int>(std::round(720.0f * s)), 0.08f);
+    SIZE size = win_.whole_cells(static_cast<int>(std::round(1120.0f * s)), static_cast<int>(std::round(720.0f * s)));
+    win_.show_centered(size.cx, size.cy, 0.08f);
     start_load();
 }
 
@@ -266,11 +262,13 @@ void FileViewerWindow::open_side_panel(HINSTANCE hinst,
 
     if (!created_) {
         farui::WindowEvents ev;
-        ev.on_paint = [this](farui::Canvas& cv, const farui::Rect& r) { paint(cv, r); };
+        ev.on_draw = [this](farui::Screen& screen, const farui::Theme& t) { draw(screen, t); };
+        ev.on_paint = [this](farui::Canvas& cv) { paint_image(cv); };
         ev.on_message = [this](UINT msg, WPARAM, LPARAM, LRESULT& out) {
             if (msg == kMsgViewerLoaded) { win_.invalidate(); out = 0; return true; }
             return false;
         };
+        farui::add_scrollbar_mouse(win_, ev, scroll_bar_, [this](int top) { on_scroll(top); });
         if (!win_.create(hinst, L"FireQuickViewPanelClass", L"Fire Quick View",
                          farui::WindowMode::SidePanel, 480, 560, std::move(ev), anchor_hwnd, 0)) {
             return;
@@ -288,20 +286,18 @@ void FileViewerWindow::reposition_beside(HWND anchor_hwnd) {
     if (!created_ || !anchor_hwnd) return;
     RECT rc{};
     if (!GetWindowRect(anchor_hwnd, &rc)) return;
+    win_.set_dpi(GetDpiForWindow(anchor_hwnd));
     float s = win_.dpi_scale();
-    int gap = static_cast<int>(std::round(8.0f * s));
+    int px = rc.right + win_.cell().w;
+    int py = rc.top;
     int pw = static_cast<int>(std::round(480.0f * s));
     int ph = std::max(static_cast<int>(std::round(320.0f * s)), static_cast<int>(rc.bottom - rc.top));
-    int px = rc.right + gap;
-    int py = rc.top;
-
-    HMONITOR mon = MonitorFromWindow(anchor_hwnd, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-    if (GetMonitorInfoW(mon, &mi)) {
-        if (px + pw > mi.rcWork.right) {
-            pw = std::max(static_cast<int>(std::round(280.0f * s)), static_cast<int>(mi.rcWork.right - px));
-        }
+    int room = static_cast<int>(win_.work_area_at(anchor_hwnd).right) - px;
+    if (pw > room) pw = std::max(static_cast<int>(std::round(280.0f * s)), room);
+    farui::CellSize cell = win_.cell();
+    if (cell.w > 0 && cell.h > 0) {
+        pw -= pw % cell.w;
+        ph = (ph + cell.h / 2) / cell.h * cell.h;
     }
     win_.set_bounds(px, py, pw, ph, true, false);
 }
@@ -544,26 +540,15 @@ void FileViewerWindow::on_keydown(WPARAM vk) {
     }
 }
 
-void FileViewerWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
-    const auto& t = cv.theme();
-    float s = cv.dpi_scale();
-    cv.fill_rect(bounds, t.bg);
-
+// The rows: frame, the path, line, the file, what is searched for, frame.
+void FileViewerWindow::draw(farui::Screen& screen, const farui::Theme& t) {
+    const farui::Cells all{ 0, 0, screen.cols(), screen.rows() };
     ViewKind kind = ViewKind::Loading;
     uint64_t fsize = 0;
     bool trunc = false;
     uint32_t ow = 0, oh = 0;
-    uint64_t img_id = 0;
     std::wstring err;
     int total = 0;
-    std::vector<std::wstring> vis_lines;
-
-    float line_h = std::round((t.font_size + 4.0f) * s);
-    float b1 = std::round((t.font_size * 0.65f) * s) + 0.5f;
-    float hdr_h = std::round((t.font_size + 8.0f) * s);
-    float approx_h = std::max(line_h, bounds.h - (b1 + 3.0f * s) * 2.0f - hdr_h - 16.0f * s);
-    int vis = std::max(1, static_cast<int>(approx_h / line_h));
-    last_view_lines_ = vis;
 
     std::lock_guard<std::mutex> lock(state_->mtx);
     kind = state_->kind;
@@ -571,14 +556,15 @@ void FileViewerWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
     trunc = state_->truncated;
     ow = state_->orig_img_w;
     oh = state_->orig_img_h;
-    img_id = state_->image_id;
     err = state_->error_msg;
 
     bool showing_hex = (force_hex_ || kind == ViewKind::Hex);
     const auto& vec = showing_hex ? state_->hex_lines : state_->text_lines;
     total = static_cast<int>(vec.size());
-    int max_s = std::max(0, total - vis);
-    scroll_top_ = std::clamp(scroll_top_, 0, max_s);
+    const bool finding = find_open_ && kind != ViewKind::Image;
+    const farui::Cells inner{ 2, 3, all.w - 4, std::max(1, all.h - 4 - (finding ? 1 : 0)) };
+    const int vis = last_view_lines_ = inner.h;
+    scroll_top_ = std::clamp(scroll_top_, 0, std::max(0, total - vis));
 
     std::wstring meta;
     if (kind == ViewKind::Image && !force_hex_) {
@@ -597,98 +583,55 @@ void FileViewerWindow::paint(farui::Canvas& cv, const farui::Rect& bounds) {
                ? L" +/-/Wheel:Zoom  0:Fit  Esc:Close "
                : L" Ctrl+F:Find  L:Lines  W:Wrap  H:Hex  Ctrl+C:Copy  Esc:Close ");
 
-    auto box = cv.double_box(bounds, title, hints, !is_side, close_hovered_);
-    close_rc_ = box.close_rect;
+    close_area_ = draw_frame(screen, t, all, { .title = title, .hints = hints, .close = !is_side, .mouse = mouse_ });
+    bool toast = !toast_.empty() && std::chrono::steady_clock::now() < toast_until_;
+    draw_header_line(screen, t, { 1, 1, all.w - 2, 1 }, file_path_, toast ? toast_ : std::wstring());
+    draw_separator(screen, t, all, 2);
+    if (finding) draw_find_line(screen, t, { 1, inner.bottom(), all.w - 2, 1 }, find_query_, find_match_line_);
 
-    farui::Rect inner = box.inner.inset(8.0f * s, 4.0f * s);
-    farui::Rect hdr_rc = inner.split_top(hdr_h, 4.0f * s);
-    cv.fill_rect(hdr_rc, t.input_bg);
-    farui::Rect hdr_txt = hdr_rc.inset(6.0f * s, 0.0f);
-    if (!toast_.empty() && std::chrono::steady_clock::now() < toast_until_) {
-        farui::Rect tr = hdr_txt.split_right(170.0f * s, 6.0f * s);
-        cv.text(tr, toast_, t.match_fg, farui::FontRole::Small, farui::Align::Right);
-    }
-    cv.text(hdr_txt, file_path_, t.prompt_fg, farui::FontRole::Small, farui::Align::Left, true);
-    cv.hline(box.inner.x, box.inner.right(), hdr_rc.bottom() + 2.0f * s, t.border, 1.0f);
-
-    if (find_open_ && kind != ViewKind::Image) {
-        farui::Rect find_rc = inner.split_bottom(hdr_h, 4.0f * s);
-        cv.fill_rect(find_rc, t.input_bg);
-        cv.stroke_rect(find_rc, t.prompt_fg, 1.0f);
-        std::wstring ftxt = L"Find: " + find_query_ + L"_";
-        if (!find_query_.empty()) {
-            ftxt += (find_match_line_ >= 0)
-                ? (L"   [Line " + std::to_wstring(find_match_line_ + 1) + L"  Enter/F3:Next]")
-                : L"   [No match]";
-        }
-        cv.text(find_rc.inset(6.0f * s, 0.0f), ftxt, t.match_fg, farui::FontRole::Small, farui::Align::Left, true);
-    }
-
+    image_area_ = {};
+    scroll_bar_ = {};
     if (kind == ViewKind::Loading) {
-        cv.text(inner, L"Loading...", t.item_dim_fg, farui::FontRole::Main, farui::Align::Center);
+        put_aligned(screen, { inner.x, inner.y + inner.h / 2, inner.w, 1 }, L"Loading...", farui::Align::Center,
+                    t.item_dim_fg, t.bg);
         return;
     }
     if (kind == ViewKind::Error) {
-        cv.text(inner, err, 0xFF6666, farui::FontRole::Main, farui::Align::Center, true);
-        return;
-    }
-
-    if (kind == ViewKind::Image && !force_hex_ && !state_->image_pixels.bgra.empty()) {
-        float iw = static_cast<float>(state_->image_pixels.width);
-        float ih = static_cast<float>(state_->image_pixels.height);
-        float fit_scale = std::min(inner.w / iw, inner.h / ih);
-        float dw = std::min(inner.w, iw * fit_scale * img_zoom_);
-        float dh = std::min(inner.h, ih * fit_scale * img_zoom_);
-        farui::Rect img_rc{
-            std::round(inner.x + (inner.w - dw) * 0.5f),
-            std::round(inner.y + (inner.h - dh) * 0.5f),
-            std::round(dw), std::round(dh)
-        };
-        cv.draw_icon(img_rc, &state_->image_pixels, img_id);
-        return;
-    }
-
-    farui::Rect text_area = inner;
-    text_area.w = std::max(40.0f, text_area.w - 10.0f * s);
-    float gutter_w = (!showing_hex && show_line_nums_) ? (54.0f * s) : 0.0f;
-    float ch_w = std::max(6.0f, cv.measure_text_width(L"M", farui::FontRole::Small));
-    size_t max_cols = std::max<size_t>(20, static_cast<size_t>((text_area.w - gutter_w) / ch_w));
-
-    int draw_row = 0;
-    for (int i = 0; i < vis && (scroll_top_ + i) < total && draw_row < vis; ++i) {
-        int abs_idx = scroll_top_ + i;
-        const std::wstring& ln = vec[abs_idx];
-        bool is_found = (find_match_line_ >= 0 && abs_idx == find_match_line_);
-
-        if (!wrap_lines_ || ln.size() <= max_cols) {
-            farui::Rect row_rc{ text_area.x, text_area.y + draw_row * line_h, text_area.w, line_h };
-            if (is_found) cv.fill_rect(row_rc, t.sel_bg);
-            if (gutter_w > 0.0f) {
-                farui::Rect grc = row_rc.split_left(gutter_w, 6.0f * s);
-                cv.text(grc, std::to_wstring(abs_idx + 1), t.item_dim_fg, farui::FontRole::Small, farui::Align::Right);
-            }
-            cv.text(row_rc, ln, is_found ? t.sel_fg : t.item_fg, farui::FontRole::Small, farui::Align::Left, true);
-            ++draw_row;
-        } else {
-            for (size_t pos = 0; pos < ln.size() && draw_row < vis; pos += max_cols) {
-                farui::Rect row_rc{ text_area.x, text_area.y + draw_row * line_h, text_area.w, line_h };
-                if (is_found) cv.fill_rect(row_rc, t.sel_bg);
-                if (gutter_w > 0.0f) {
-                    farui::Rect grc = row_rc.split_left(gutter_w, 6.0f * s);
-                    if (pos == 0) {
-                        cv.text(grc, std::to_wstring(abs_idx + 1), t.item_dim_fg, farui::FontRole::Small, farui::Align::Right);
-                    }
-                }
-                cv.text(row_rc, std::wstring_view(ln).substr(pos, max_cols),
-                        is_found ? t.sel_fg : t.item_fg, farui::FontRole::Small, farui::Align::Left, true);
-                ++draw_row;
-            }
+        auto lines = farui::wrap_text(err, inner.w);
+        farui::Cells row{ inner.x, inner.y + std::max(0, (inner.h - static_cast<int>(lines.size())) / 2), inner.w, 1 };
+        for (const auto& line : lines) {
+            if (row.y < inner.bottom()) put_aligned(screen, row, line, farui::Align::Center, 0xFF6666, t.bg);
+            ++row.y;
         }
+        return;
+    }
+    if (kind == ViewKind::Image && !force_hex_ && !state_->image_pixels.bgra.empty()) {
+        image_area_ = inner;
+        return;
     }
 
-    if (total > vis) {
-        cv.scrollbar(box.inner.right() - 4.0f * s, inner.y, inner.bottom(), total, vis, scroll_top_);
-    }
+    int number_w = !showing_hex && show_line_nums_ ? std::max(4, farui::text_cells(std::to_wstring(total))) : 0;
+    int count = std::min(vis, total - scroll_top_);
+    draw_text_view(screen, t, inner, {
+        .lines = std::span(vec).subspan(static_cast<size_t>(scroll_top_), static_cast<size_t>(std::max(0, count))),
+        .first = scroll_top_, .found = find_match_line_, .number_w = number_w, .wrap = wrap_lines_ });
+    scroll_bar_ = draw_scroll_bar(screen, t, { all.w - 1, inner.y, 1, inner.h }, total, vis, scroll_top_);
+}
+
+// The image is pixels over the cells that draw() has left free for it.
+void FileViewerWindow::paint_image(farui::Canvas& cv) {
+    if (image_area_.empty()) return;
+    std::lock_guard<std::mutex> lock(state_->mtx);
+    const farui::IconPixels& image = state_->image_pixels;
+    if (image.bgra.empty()) return;
+    const farui::CellSize cell = cv.cell_size();
+    float w = static_cast<float>(image_area_.w * cell.w), h = static_cast<float>(image_area_.h * cell.h);
+    float iw = static_cast<float>(image.width), ih = static_cast<float>(image.height);
+    float fit = std::min(w / iw, h / ih);
+    float dw = std::round(std::min(w, iw * fit * img_zoom_)), dh = std::round(std::min(h, ih * fit * img_zoom_));
+    cv.draw_icon({ static_cast<float>(image_area_.x * cell.w) + std::round((w - dw) * 0.5f),
+                   static_cast<float>(image_area_.y * cell.h) + std::round((h - dh) * 0.5f), dw, dh },
+                 &image, state_->image_id);
 }
 
 } // namespace fire
