@@ -1,9 +1,11 @@
 #include "farui/form.h"
 #include "farui/widgets.h"
+#include "farui/window.h"
 
 #include <algorithm>
 #include <cstdlib>
 #include <cwctype>
+#include <memory>
 #include <utility>
 
 namespace farui {
@@ -50,7 +52,7 @@ int put_label(Screen& screen, int x, int y, std::wstring_view with_mark, uint32_
 } // namespace
 
 bool Control::takes_focus() const {
-    return !disabled && kind != Kind::Label && kind != Kind::Line && kind != Kind::Progress;
+    return !disabled && kind != Kind::Label && kind != Kind::Text && kind != Kind::Line && kind != Kind::Progress;
 }
 
 // ---- Building
@@ -62,6 +64,17 @@ Control& Form::add(Control::Kind kind, int id, Cells at, std::wstring text) {
     c.at = at;
     c.label = std::move(text);
     return c;
+}
+
+void Form::clear() {
+    focus_lost(); // what is pressed or open is one of them
+    controls_.clear();
+    focus_ = -1;
+}
+
+Control& Form::text(int x, int y, std::wstring text) {
+    int w = text_cells(text);
+    return add(Control::Kind::Text, 0, { x, y, w, 1 }, std::move(text));
 }
 
 Control& Form::label(int x, int y, std::wstring text) {
@@ -97,8 +110,10 @@ Control& Form::edit(int id, int x, int y, int w, std::wstring text) {
     return c;
 }
 
-Control& Form::field(int id, int x, int y, int w, std::wstring text) {
-    return add(Control::Kind::Field, id, { x, y, w, 1 }, std::move(text));
+Control& Form::hotkey(int id, int x, int y, int w, Hotkey value) {
+    Control& c = add(Control::Kind::Hotkey, id, { x, y, w, 1 }, {});
+    c.hotkey = value;
+    return c;
 }
 
 Control& Form::combo(int id, int x, int y, int w, std::vector<std::wstring> items, int selected) {
@@ -162,6 +177,7 @@ void Form::choose_radio(Control& chosen) {
 
 Cells Form::size() const {
     int w = std::max(text_cells(title) + frame_close_area({}).w * 2 + 4, std::max(text_cells(hints), text_cells(list_hints)) + 2) - 2;
+    w = std::max(w, min_cols);
     int h = 0;
     for (const Control& c : controls_) {
         h = std::max(h, c.at.bottom());
@@ -201,7 +217,7 @@ Cells Form::on_screen(const Control& c) const {
 }
 
 Cells Form::close_area() const {
-    return frame_close_area(area_);
+    return can_close ? frame_close_area(area_) : Cells{};
 }
 
 int Form::control_at(int x, int y) const {
@@ -232,7 +248,7 @@ void Form::draw(Screen& screen, const Theme& theme, bool dialog, bool active, bo
 
     if (dialog) draw_dialog_margin(screen, t, area_);
     draw_frame(screen, t, area_, { .title = title, .hints = open_list_ && !list_hints.empty() ? list_hints : hints,
-                                   .close = true, .mouse = active ? mouse_at_ : kNoMouse });
+                                   .close = can_close, .mouse = active ? mouse_at_ : kNoMouse });
 
     const Control* focus = active ? focused() : nullptr;
     int over = active && !open_list_ ? control_at(mouse_at_.x, mouse_at_.y) : -1;
@@ -254,6 +270,10 @@ void Form::draw_control(Screen& screen, const Theme& t, Control& c, bool focused
     switch (c.kind) {
         case Control::Kind::Label:
             put_label(screen, at.x, at.y, c.label, fg, t.bg, accel);
+            break;
+
+        case Control::Kind::Text:
+            screen.put(at.x, at.y, c.label, fg, t.bg);
             break;
 
         case Control::Kind::Line:
@@ -285,11 +305,12 @@ void Form::draw_control(Screen& screen, const Theme& t, Control& c, bool focused
                            { .focused = focused, .hovered = hovered, .disabled = c.disabled, .cursor_on = cursor_on });
             break;
 
-        case Control::Kind::Field: {
+        case Control::Kind::Hotkey: {
             uint32_t ffg = c.checked ? t.match_fg : (focused ? t.focus_fg() : field_fg);
             uint32_t bg = focused && !c.checked ? t.focus_bg() : field_bg;
             screen.fill(at, U' ', ffg, bg);
-            screen.put(at.x, at.y, c.label, ffg, bg, at.w);
+            screen.put(at.x, at.y, c.checked ? L"Press the new hotkey... (Esc: the old one)"
+                                             : hotkey_text(c.hotkey) + L"   (Enter or click: another one)", ffg, bg, at.w);
             break;
         }
 
@@ -347,13 +368,20 @@ void Form::step_number(Control& c, int dir) {
     if (c.value != old) changed(c);
 }
 
+bool Form::waits_for_hotkey() {
+    const Control* c = focused();
+    return c && c->kind == Control::Kind::Hotkey && c->checked;
+}
+
 void Form::activate(int index) {
     Control& c = controls_[index];
     switch (c.kind) {
         case Control::Kind::Check:
-        case Control::Kind::Field:
             c.checked = !c.checked;
             changed(c);
+            break;
+        case Control::Kind::Hotkey:
+            c.checked = !c.checked;
             break;
         case Control::Kind::Radio:
             if (c.checked) break;
@@ -418,6 +446,17 @@ bool Form::key(WPARAM vk, bool ctrl, bool alt, bool shift, bool repeat, HWND own
         if (result == DropList::Result::None) return true;
         if (vk != VK_TAB) return false; // it takes the item and moves on
     }
+    if (waits_for_hotkey()) {
+        Control* c = focused();
+        if (repeat) return false;
+        if (vk == VK_ESCAPE) {
+            c->checked = false;
+        } else if (hotkey_from_key(vk, alt, c->hotkey)) {
+            c->checked = false;
+            changed(*c);
+        }
+        return false;
+    }
     if (vk == VK_ESCAPE) {
         if (!repeat && on_cancel) on_cancel();
         return false;
@@ -481,7 +520,7 @@ bool Form::key(WPARAM vk, bool ctrl, bool alt, bool shift, bool repeat, HWND own
             return false;
         case VK_RETURN:
             if (repeat) return false; // the Enter that opened this form must not answer it
-            if (c->kind == Kind::Button || c->kind == Kind::Field) {
+            if (c->kind == Kind::Button || c->kind == Kind::Hotkey) {
                 activate(focus_);
             } else {
                 for (int i = 0; i < static_cast<int>(controls_.size()); ++i) {
@@ -502,7 +541,8 @@ bool Form::key(WPARAM vk, bool ctrl, bool alt, bool shift, bool repeat, HWND own
     if (typing || ctrl || repeat) return typing;
     for (int i = 0; i < static_cast<int>(controls_.size()); ++i) {
         const Control& o = controls_[i];
-        if (o.disabled || o.kind == Kind::Line || o.kind == Kind::Field || accel_letter(o.label) != vk) continue;
+        if (o.disabled || o.kind == Kind::Text || o.kind == Kind::Line || o.kind == Kind::Hotkey) continue;
+        if (o.letter != vk && accel_letter(o.label) != vk) continue;
         if (o.kind == Kind::Label) { // for the control after it
             if (i + 1 < static_cast<int>(controls_.size()) && controls_[i + 1].takes_focus()) focus_ = i + 1;
         } else {
@@ -534,17 +574,16 @@ size_t Form::text_index(const Control& c, int x) const {
 void Form::stop_waiting(int except) {
     for (int i = 0; i < static_cast<int>(controls_.size()); ++i) {
         Control& c = controls_[i];
-        if (c.kind != Control::Kind::Field || !c.checked || i == except) continue;
+        if (c.kind != Control::Kind::Hotkey || !c.checked || i == except) continue;
         c.checked = false;
-        changed(c);
     }
 }
 
 void Form::press(int x, int y, bool shift, DWORD time) {
-    DWORD last_press = std::exchange(press_time_, 0);
+    TextEditMouse last = std::exchange(edit_mouse_, {});
     pressed_ = -1;
     held_dir_ = 0;
-    selecting_ = pressed_row_ = pressed_close_ = false;
+    pressed_row_ = pressed_close_ = false;
     held_part_ = ScrollBar::Part::None;
     press_at_ = { x, y };
     if (close_area().contains(x, y)) {
@@ -573,16 +612,8 @@ void Form::press(int x, int y, bool shift, DWORD time) {
     Control& c = controls_[at];
     Cells rc = on_screen(c);
     if (c.kind == Control::Kind::Edit) {
-        size_t index = text_index(c, x);
-        bool twice = last_press != 0 && time - last_press <= GetDoubleClickTime() && index == press_index_;
-        press_index_ = index;
-        if (twice) {
-            c.edit.select_word(index);
-        } else {
-            press_time_ = std::max<DWORD>(1, time);
-            selecting_ = true;
-            c.edit.move_to(index, shift);
-        }
+        edit_mouse_ = last;
+        edit_mouse_.press(c.edit, text_index(c, x), shift, time);
     } else if (c.kind == Control::Kind::Number) {
         held_dir_ = x == rc.x ? -1 : (x == rc.right() - 1 ? 1 : 0);
         if (held_dir_ != 0) step_number(c, held_dir_);
@@ -596,7 +627,7 @@ void Form::move(int x, int y, bool down) {
     if (!down) {
         held_dir_ = 0;
         pressed_ = -1;
-        selecting_ = pressed_row_ = false;
+        edit_mouse_.selecting = pressed_row_ = false;
         held_part_ = ScrollBar::Part::None;
         press_at_ = { -1, -1 };
     }
@@ -605,15 +636,15 @@ void Form::move(int x, int y, bool down) {
         float fx = x + 0.5f, fy = y + 0.5f;
         if (held_part_ == ScrollBar::Part::None) list.hover(fx, fy);
         else if (held_part_ == ScrollBar::Part::Thumb && !same_row) list.scroll_to(list.bar.top_at(fy - grab_));
-    } else if (selecting_ && pressed_ >= 0) {
+    } else if (edit_mouse_.selecting && pressed_ >= 0) {
         Control& c = controls_[pressed_];
-        c.edit.move_to(text_index(c, x), true);
+        edit_mouse_.drag(c.edit, text_index(c, x));
     }
 }
 
 void Form::release(int x, int y) {
     held_dir_ = 0;
-    selecting_ = false;
+    edit_mouse_.selecting = false;
     press_at_ = { -1, -1 };
     held_part_ = ScrollBar::Part::None;
     int was = std::exchange(pressed_, -1);
@@ -648,6 +679,130 @@ void Form::focus_lost() {
     if (open_list_) list_result(open_list_->list.cancel());
     release(-1, -1);
     mouse_at_ = { -1, -1 };
+}
+
+// ---- In a window
+
+void add_form_input(Window& win, WindowEvents& ev, std::function<Form*()> top,
+                    std::function<bool(WPARAM, bool, bool)> before) {
+    enum class CharFor { Window, Form, Nobody };
+    auto char_for = std::make_shared<CharFor>(CharFor::Window);
+
+    ev.on_keydown = [&win, top, before = std::move(before), char_for,
+                     next = std::move(ev.on_keydown)](WPARAM vk, bool alt, bool repeat) {
+        *char_for = CharFor::Nobody;
+        Form* form = top();
+        if (!form || !form->waits_for_hotkey()) {
+            if (before && before(vk, alt, repeat)) return;
+            form = top();
+        }
+        if (!form) {
+            *char_for = CharFor::Window;
+            if (next) next(vk, alt, repeat);
+            return;
+        }
+        bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        // AltGr is Ctrl with Alt: it types characters, and is neither of them.
+        bool alt_gr = ctrl && (GetKeyState(VK_MENU) & 0x8000) != 0;
+        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if (form->key(vk, ctrl && !alt_gr, alt && !alt_gr, shift, repeat, win.hwnd())) *char_for = CharFor::Form;
+        win.invalidate();
+    };
+    ev.on_char = [&win, top, char_for, next = std::move(ev.on_char)](wchar_t ch) {
+        Form* form = top();
+        if (form && *char_for == CharFor::Form) {
+            form->type(ch);
+            win.invalidate();
+        } else if (!form && *char_for == CharFor::Window && next) {
+            next(ch);
+        }
+    };
+    ev.on_mouse_down = [&win, top, next = std::move(ev.on_mouse_down)](int x, int y, bool right, bool ctrl) {
+        Form* form = top();
+        if (!form) {
+            if (next) next(x, y, right, ctrl);
+        } else if (!right) {
+            form->press(x, y, (GetKeyState(VK_SHIFT) & 0x8000) != 0, static_cast<DWORD>(GetMessageTime()));
+            win.invalidate();
+        }
+    };
+    ev.on_mouse_move = [&win, top, next = std::move(ev.on_mouse_move)](int x, int y) {
+        Form* form = top();
+        if (!form) {
+            if (next) next(x, y);
+            return;
+        }
+        form->move(x, y, win.is_mouse_down());
+        win.invalidate();
+    };
+    ev.on_mouse_leave = [&win, top, next = std::move(ev.on_mouse_leave)]() {
+        Form* form = top();
+        if (!form) {
+            if (next) next();
+            return;
+        }
+        if (!win.is_mouse_down()) form->move(-1, -1, false);
+        win.invalidate();
+    };
+    ev.on_mouse_up = [&win, top, next = std::move(ev.on_mouse_up)](int x, int y) {
+        Form* form = top();
+        if (!form) {
+            if (next) next(x, y);
+            return;
+        }
+        form->release(x, y);
+        win.invalidate();
+    };
+    ev.on_mouse_hold = [&win, top, next = std::move(ev.on_mouse_hold)](int x, int y) {
+        Form* form = top();
+        if (!form) {
+            if (next) next(x, y);
+            return;
+        }
+        form->hold();
+        win.invalidate();
+    };
+    ev.on_wheel = [&win, top, next = std::move(ev.on_wheel)](int delta) {
+        Form* form = top();
+        if (!form) {
+            if (next) next(delta);
+            return;
+        }
+        form->wheel(delta);
+        win.invalidate();
+    };
+}
+
+// ---- Questions
+
+void build_question(Form& form, const Question& q, int window_cols) {
+    form.clear();
+    form.title = q.title;
+    form.warning = q.warning;
+    const bool several = q.text.find(L'\n') != std::wstring::npos;
+    const int  room = std::max(16, window_cols - kDialogExtraCols - kPadX * 2);
+    const auto lines = wrap_text(q.text, std::min(room, several ? 66 : 56));
+
+    form.min_cols = std::min(room, q.has_input ? 50 : 30);
+    int y = 0;
+    std::vector<Control*> text;
+    for (const auto& line : lines) text.push_back(&form.text(0, y++, line));
+    Control* input = nullptr;
+    if (q.has_input) {
+        input = &form.edit(Question::kInput, 0, y++, 1, {});
+        input->edit = q.input;
+    }
+    form.line(y++);
+    Control& ok = form.button(Question::kOk, y, q.ok, !q.cancel_is_default);
+    if (q.letters && !q.has_input) ok.letter = L'Y';
+    if (!q.cancel.empty()) {
+        Control& cancel = form.button(Question::kCancel, y, q.cancel, q.cancel_is_default);
+        if (q.letters && !q.has_input) cancel.letter = L'N';
+    }
+    const int w = form.size().w - kPadX * 2;
+    if (input) input->at.w = w;
+    else if (text.size() == 1) text[0]->at.x = (w - text[0]->at.w) / 2;
+    form.set_focus(q.has_input ? Question::kInput : (q.cancel_is_default ? Question::kCancel : Question::kOk));
 }
 
 } // namespace farui

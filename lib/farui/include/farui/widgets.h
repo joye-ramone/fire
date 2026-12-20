@@ -30,7 +30,8 @@ struct TabItem {
 struct ListRow {
     wchar_t          mnemonic = 0; // left yellow char (letter or '1'..'9')
     std::wstring     title;
-    std::wstring     detail;       // optional dim secondary text (e.g. compact path)
+    std::wstring     path;         // optional dim text in the middle column, shortened to fit there
+    std::wstring     detail;       // optional dim text there, after the path
     std::wstring     tag;          // right-aligned tag (e.g. "<App>")
     std::vector<int> highlights;   // char indices in title highlighted in match_fg
     uint32_t         title_fg = 0; // optional per-row title RGB override (0 = theme.item_fg)
@@ -86,8 +87,9 @@ ScrollBar draw_scroll_bar(Screen& screen, const Theme& t, const Cells& at, int t
 
 // --- The launcher's rows
 
-void draw_text_input(Screen& screen, const Theme& t, const Cells& row, std::wstring_view prompt,
-                     std::wstring_view query, std::wstring_view counter, bool show_cursor);
+// Returns where the text is; scroll is as for draw_text_edit.
+Cells draw_text_input(Screen& screen, const Theme& t, const Cells& row, std::wstring_view prompt,
+                      const TextEdit& query, int& scroll, std::wstring_view counter, bool focused, bool cursor_on);
 
 // Numbered tabs in the middle of the row. Where not all fit, the active one is in view.
 // Returns their places.
@@ -135,6 +137,9 @@ void draw_find_line(Screen& screen, const Theme& t, const Cells& row, std::wstri
 // Lines of at most `cells` columns: broken at '\n', between words, and inside a word that is longer.
 std::vector<std::wstring> wrap_text(std::wstring_view text, int cells);
 
+// A path of at most `cells` columns: "C:\\Users\\...\\src\\ui.cpp". Its start and its name stay.
+std::wstring shorten_path(std::wstring_view path, int cells);
+
 // --- Controls
 
 // As in Far, the braces say which button is the default one ("{ OK }", the others are "[ Cancel ]")
@@ -156,6 +161,7 @@ struct EditState {
     bool hovered = false;
     bool disabled = false;
     bool cursor_on = true;
+    bool plain = false; // on the background of the line it is in
 };
 
 // scroll is how many columns a text wider than the field is moved to the left; it is changed to
@@ -177,42 +183,5 @@ struct FocusItem {
 // The control `dir` (1 or -1) from current, around the ends. As in Far, Tab (skip_groups) stops
 // in a group of radio buttons only at the selected one, and the arrows stop at each.
 int focus_next(std::span<const FocusItem> items, int current, int dir, bool skip_groups);
-
-// A question or a message over a window, with one or two buttons.
-struct ModalDialog {
-    bool         open = false;
-    bool         is_input = false; // if true, shows editable text input box
-    bool         warning = false;  // white on red: what it asks about is destructive
-    std::wstring title = L" CONFIRM ";
-    std::wstring message;      // one line is in the middle, several are left-aligned
-    TextEdit     input;
-    std::wstring ok_label = L" OK ";
-    std::wstring cancel_label; // empty -> single-button Alert
-    static constexpr int kInput = -1;
-    int          focused_btn = 0; // 0 = OK, 1 = Cancel, kInput = the text input box
-    int          default_btn = 0; // the one in braces; it does not move with the focus
-
-    // Makes a button the default one and gives it the focus; with is_input set, the input box has it.
-    void set_default(int btn) {
-        default_btn = btn;
-        focused_btn = is_input ? kInput : btn;
-    }
-    // Moves the focus among the input box and the buttons that are there.
-    void move_focus(int dir);
-
-    // The columns and rows a window needs for it, when it has window_cols columns.
-    Cells size(int window_cols) const;
-
-    // Where the last draw has put things.
-    Cells ok_area{};
-    Cells cancel_area{};
-    Cells input_area{};
-    int   input_scroll = 0;
-
-    void draw(Screen& screen, const Theme& theme, bool cursor_on = true, POINT mouse = kNoMouse);
-
-private:
-    std::vector<std::wstring> lines(int window_cols) const;
-};
 
 } // namespace farui

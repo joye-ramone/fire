@@ -1,6 +1,7 @@
 #pragma once
 
 // Umbrella header for the Far Manager–style text user interface library (Win32, Direct2D, DirectWrite).
+#include "farui/list_box.h"
 #include "farui/canvas.h"
 #include "farui/char_window.h"
 #include "farui/drop_list.h"
@@ -30,15 +31,14 @@ struct ViewModel {
     std::wstring             left_badge;    // optional top-left border cutout (e.g. " v0.7.0 ")
     std::wstring             left_badge_short; // optional, shown instead where left_badge would push the title aside
     std::wstring             prompt = L">"; // left prompt in input bar (e.g. ">", "CMD>")
-    std::wstring             query;         // input bar text
+    TextEdit                 query;         // input bar text
     std::wstring             counter;       // right of input bar (e.g. "12/180")
     std::wstring             breadcrumb;    // if non-empty, replaces tab strip
     std::vector<TabItem>     tabs;
     int                      active_tab = 0;
     std::vector<ListRow>     visible_rows;  // rows currently in viewport
-    int                      selected_in_view = 0;
     int                      total_items = 0;
-    int                      scroll_top = 0;
+    ListCursor               list;          // in all the items
     int                      max_visible = 14;
     float                    detail_col = 260.0f; // where the middle column starts, in pixels at 96 dpi; it goes to a whole column
     std::wstring             empty_message = L"No matching items";
@@ -54,24 +54,18 @@ struct ViewModel {
     std::wstring             preview_sub;
     const IconPixels*        preview_icon = nullptr; // optional 32x32 BGRA icon
     uint64_t                 preview_icon_id = 0;    // changes when icon bitmap changes
-    ModalDialog              modal;                  // optional confirmation/alert overlay
     Notice                   notice;                 // optional line above the window
 };
 
 struct Callbacks {
     std::function<void(wchar_t)>                        on_char;
     std::function<void(WPARAM, bool, bool)>             on_keydown;
+    std::function<void(const TextEdit&)>                on_query_select; // the mouse moved its caret or its selection
     std::function<void(int)>                            on_tab_click;
-    std::function<void(int, bool, bool)>                on_row_click; // (row_in_view, right_btn, ctrl)
-    std::function<void(int)>                            on_row_hover; // (row_in_view)
-    std::function<void(bool)>                           on_modal_click; // true = OK, false = Cancel
-    // The mouse in a dialog's input box: at a place in the text, to put the caret there,
-    // to select up to there, or to select the word there.
-    enum class TextMouse { Place, Extend, Word };
-    std::function<void(size_t, TextMouse)>              on_modal_text;
+    std::function<void(const ListCursor&)>              on_list_move; // with the mouse
+    std::function<void(int, bool)>                      on_row_run;   // a click; the item and whether Ctrl is down
+    std::function<void(int)>                            on_row_menu;  // the right button
     std::function<void(bool)>                           on_notice_click; // true = its button, false = its cross
-    std::function<void(int)>                            on_scroll; // the first row in view, set with the scrollbar
-    std::function<void(int)>                            on_wheel;
     std::function<void()>                               on_focus_lost;
     std::function<void()>                               on_close;
     std::function<bool(UINT, WPARAM, LPARAM, LRESULT&)> on_message;
@@ -94,25 +88,36 @@ public:
     void invalidate();
     void invalidate_sysinfo();
 
+    // A question over the window, instead of one that is there already. It has the keys and the mouse
+    // until it is answered; the answer comes when it is gone.
+    enum class Answer { Ok, Cancel, None }; // None: Esc or its cross
+    using OnAnswer = std::function<void(Answer, const std::wstring& typed)>;
+    void  ask(Question question, OnAnswer on_answer);
+    void  drop_question(); // without an answer
+    bool  is_asking() const { return asking_; }
+
     HWND hwnd() const { return main_win_.hwnd(); }
     Window* window() { return &main_win_; } // the parent of windows opened from it
     bool is_visible() const { return main_win_.is_visible(); }
 
 private:
     int  tab_at(int x, int y) const; // -1: none
-    int  row_at(int x, int y) const;
 
     int  cols(CellSize cell) const;
-    int  rows(int cols) const;
+    int  rows() const;
     void fit_font();
     SIZE main_size();
     void update_main_size();
     SIZE fit_panel(Window& win, SIZE cells);
-    int  panel_gap();
     void update_panels();
     void update_help_panel();
     void update_info_panel();
     void update_notice_panel();
+
+    void  select_query(int x, bool press);
+    void  lay_out_question();
+    void  answer(Answer answer);
+    void  show_cursor();
 
     void  draw_main(Screen& screen, const Theme& t);
     void  draw_notice(Screen& screen, const Theme& t);
@@ -129,17 +134,21 @@ private:
 
     // Where the last draw has put things, and what the mouse is on.
     Cells              list_area_{};
-    ScrollBar          scroll_bar_{};
+    ListBox            list_;
     std::vector<Cells> tab_areas_;
-    int                hovered_row_ = -1;
     int                hovered_tab_ = -1;
     bool               cursor_on_ = true;
-    // The button the mouse was pressed on; it acts when the mouse is released on it too.
-    enum class Pressed { None, ModalOk, ModalCancel, ModalInput, NoticeButton };
-    Pressed            pressed_ = Pressed::None;
-    DWORD              input_press_time_ = 0; // of the last press in a dialog's input box, for double clicks
-    size_t             input_press_at_ = 0;
+    bool               notice_pressed_ = false; // its button acts when the mouse is released on it too
     Cells              notice_button_area_{};
+
+    Cells              query_area_{};
+    int                query_scroll_ = 0;
+    TextEditMouse      query_mouse_;
+
+    Question           question_;
+    Form               dialog_; // for question_
+    OnAnswer           on_answer_;
+    bool               asking_ = false;
 
     Window main_win_;
     Window help_win_;

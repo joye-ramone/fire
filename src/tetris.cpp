@@ -1,4 +1,5 @@
 #include "tetris.h"
+#include "farui/form.h"
 
 #include <algorithm>
 #include <cmath>
@@ -324,12 +325,13 @@ void TetrisWindow::draw(farui::Screen& screen, const farui::Theme& t) {
     draw_hotkeys_list(screen, t, { side.x, side.y + 1, side.w, 5 }, kKeys);
 
     if (paused_ || game_over_) {
-        farui::ModalDialog overlay;
-        overlay.open = true;
-        overlay.title = game_over_ ? L"GAME OVER" : L"PAUSED";
-        overlay.message = game_over_ ? L"Score: " + std::to_wstring(score_) + L". Press R to restart." : L"Press P to resume.";
-        overlay.ok_label = game_over_ ? L"R:Restart" : L"P:Resume";
-        overlay.draw(screen, t);
+        farui::Form overlay;
+        overlay.can_close = false;
+        build_question(overlay, {
+            .title = game_over_ ? L"GAME OVER" : L"PAUSED",
+            .text = game_over_ ? L"Score: " + std::to_wstring(score_) + L". Press R to restart." : L"Press P to resume.",
+            .ok = game_over_ ? L"R:Restart" : L"P:Resume" }, screen.cols());
+        overlay.draw(screen, t, true, true, false);
     }
 }
 

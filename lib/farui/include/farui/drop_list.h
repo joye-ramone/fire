@@ -1,5 +1,6 @@
 #pragma once
 
+#include "farui/list_cursor.h"
 #include "farui/rect.h"
 #include "farui/screen.h"
 #include "farui/scroll_bar.h"
@@ -36,7 +37,7 @@ struct DropList {
     void   scroll_to(int top);             // the current item stays in view
     bool   hover(float x, float y);        // makes the item there the current one; false: nothing changed
     int    row_at(float x, float y) const; // -1: none
-    int    scroll_top() const { return scroll_top_; }
+    int    scroll_top() const { return cursor_.top; }
     int    shown_count() const { return static_cast<int>(shown_.size()); }
     const std::wstring& find_text() const { return find_; }
 
@@ -49,14 +50,13 @@ struct DropList {
 
 private:
     void   filter();
-    void   move_to(int row);
+    void   move_to(int row) { cursor_.select(row, shown_count(), rows_); }
     Result close(Result result);
 
     bool             open_ = false;
     std::wstring     find_;
     std::vector<int> shown_;       // items that match find_, never none while open
-    int              current_ = 0; // in shown_
-    int              scroll_top_ = 0;
+    ListCursor       cursor_;      // in shown_
     int              rows_ = 8;    // in view, from the last draw_list
     Rect             rows_rect_{};
     float            row_h_ = 0.0f;

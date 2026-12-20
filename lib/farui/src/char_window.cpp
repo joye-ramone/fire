@@ -30,47 +30,13 @@ bool CharWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar_
     ev.on_paint = [this](Canvas& cv) {
         if (grid_) cv.draw_cell_grid(cols(), rows(), theme_.prompt_fg);
     };
-    ev.on_keydown = [this](WPARAM vk, bool alt, bool repeat) {
+    add_form_input(win_, ev, [this] { return top(); }, [this](WPARAM vk, bool alt, bool repeat) {
         show_cursor();
-        char_for_form_ = false;
-        if (on_key && on_key(vk, alt, repeat)) return;
-        bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        // AltGr is Ctrl with Alt: it types characters, and is neither of them.
-        bool alt_gr = ctrl && (GetKeyState(VK_MENU) & 0x8000) != 0;
-        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        if (Form* form = top()) char_for_form_ = form->key(vk, ctrl && !alt_gr, alt && !alt_gr, shift, repeat, win_.hwnd());
-        refresh();
-    };
-    ev.on_char = [this](wchar_t ch) {
-        if (char_for_form_ && top()) top()->type(ch);
-        refresh();
-    };
-    ev.on_mouse_down = [this](int x, int y, bool right, bool) {
-        if (right || !top()) return;
+        return on_key && on_key(vk, alt, repeat);
+    });
+    ev.on_mouse_down = [this, next = std::move(ev.on_mouse_down)](int x, int y, bool right, bool ctrl) {
         show_cursor();
-        top()->press(x, y, (GetKeyState(VK_SHIFT) & 0x8000) != 0, static_cast<DWORD>(GetMessageTime()));
-        refresh();
-    };
-    ev.on_mouse_move = [this](int x, int y) {
-        if (!top()) return;
-        top()->move(x, y, win_.is_mouse_down());
-        refresh();
-    };
-    ev.on_mouse_leave = [this]() {
-        if (top() && !win_.is_mouse_down()) top()->move(-1, -1, false);
-        refresh();
-    };
-    ev.on_mouse_up = [this](int x, int y) {
-        if (top()) top()->release(x, y);
-        refresh();
-    };
-    ev.on_mouse_hold = [this](int, int) {
-        if (top()) top()->hold();
-        refresh();
-    };
-    ev.on_wheel = [this](int delta) {
-        if (top()) top()->wheel(delta);
-        refresh();
+        next(x, y, right, ctrl);
     };
     ev.on_close = [this]() { if (on_close) on_close(); else win_.close(); };
     ev.on_destroy = [this]() { if (on_destroy) on_destroy(); };

@@ -20,7 +20,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 ## Architecture
 
-- **`lib/farui/`** — Standalone reusable Far Manager–style text UI library for Win32 + Direct2D/DirectWrite. Every window is a `Screen` of characters, as in a console, and is as large as its columns and rows; only images are drawn in pixels. `Window` (`Popup` / `SidePanel` / resizable `App`), `CharWindow` (a window sized by its content), `Form` (dialogs: check boxes, radio buttons, fields, lists, buttons), `TextEdit`, `DropList`, `ScrollBar`, `TabBar`, `ListView`, `TableView`, `TextViewer` (scrolling, wrapping, finding, copying), `KeyValueList`, `StatusBar`, `ModalDialog`, `PopupWindow`, `Theme`. Zero external dependencies.
+- **`lib/farui/`** — Standalone reusable Far Manager–style text UI library for Win32 + Direct2D/DirectWrite. Every window is a `Screen` of characters, as in a console, and is as large as its columns and rows; only images are drawn in pixels. `Window` (`Popup` / `SidePanel` / resizable `App`), `CharWindow` (a window sized by its content), `Form` (dialogs: check boxes, radio buttons, fields, hotkeys, lists, buttons), `TextEdit`, `DropList`, `ListBox` (a list or table with keys, mouse and scrollbar), `ScrollBar`, `TabBar`, `ListView`, `TableView`, `TextViewer` (scrolling, wrapping, finding, copying), `KeyValueList`, `StatusBar`, `Question` (message boxes), `PopupWindow`, `Theme`. Zero external dependencies.
 - **`src/`** — Fire launcher engine: config, multi-word + 1-typo fuzzy matcher, persistent frecency & clipboard history, async non-blocking sources, Core Audio controls, Window Tiling, calculator/converter, and Win32 execution.
 - **`third_party/ghupdate`** — Finds, downloads and installs a release from GitHub (unmodified, MIT licence).
 
@@ -71,13 +71,14 @@ All features in Fire map cleanly to one of three orthogonal layers:
 
 - `Alt + Space` — Toggle Fire (configurable via `F12` Settings Dialog or `fire.ini`)
 - `F1`–`F10` / `Left` / `Right` — Switch tabs (`F10` = `0All`, `F1` = `1Recent`)
+- `Ctrl + Left` / `Ctrl + Right`, `Home` / `End` — Move in the query, with `Shift` selecting; `Delete`, `Ctrl + Backspace`, `Ctrl + A` / `C` / `X` and the mouse work as in any text field
 - `Tab` — Autocomplete selected item into search input (paths, `{1}` commands, titles)
 - `Alt + 1..0` / `Alt + A..Z` — Instant launch of visible rows (`1..9`, `0` = 10th, `a..z` = 11th+) or custom mnemonic commands
 - `Enter` / `Ctrl + Enter` / `Shift + Enter` — Run / Admin (or Paste / Terminal) / Quick Actions (or right-click)
 - `F12` / `Ctrl + ,` — Open Fire Settings Dialog · `Shift + F12` — Edit `fire.ini`
 - `Ctrl + F` / `Ctrl + O` *(on `9Everything` tab)* — Cycle Everything filter / Open Everything window with current query
 - `Ctrl + H` / `Ctrl + I` — Toggle left `HOTKEYS` / right `SYSINFO` panels
-- `Ctrl + V` / `Shift + Insert` — Paste clipboard (replaces query; `Ctrl + Shift + V` appends)
+- `Ctrl + V` / `Shift + Insert` — Paste clipboard (replaces the query, or goes in at the caret when that is not at the end; `Ctrl + Shift + V` appends)
 - `F11` — Reload config & index · `Esc` — Back / Clear / Hide
 
 ## Updates
@@ -135,7 +136,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-**Optional — Build the standalone `farui` demos (`farui_demo`: `WindowMode::App`, `TableView`, `KeyValueList`, `ModalDialog`; `farui_controls`: Far dialogs on a character grid, sized by their font):**
+**Optional — Build the standalone `farui` demos (`farui_demo`: `WindowMode::App`, `TableView`, `KeyValueList`, `Question`; `farui_controls`: Far dialogs on a character grid, sized by their font):**
 ```bat
 cmake -S . -B build -DFARUI_BUILD_EXAMPLES=ON
 cmake --build build --target farui_demo farui_controls

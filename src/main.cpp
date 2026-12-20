@@ -1,12 +1,12 @@
 #include "config.h"
+#include "farui/app.h"
 #include "ui.h"
 
 #include <windows.h>
 #include <objbase.h>
 
 int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
-    // Crisp per-monitor HiDPI rendering.
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    farui::start_app();
 
     // Single-instance check: if already running, hand foreground rights and pop open existing window.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\FireLauncherSingleInstance");
@@ -35,11 +35,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
             app.show_popup();
             app.start_updates();
 
-            MSG msg{};
-            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+            farui::run_app();
             restart = app.restart_wanted();
         }
     }

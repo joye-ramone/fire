@@ -250,6 +250,20 @@ void Window::paint() {
     canvas_.set_origin(0, 0);
 }
 
+void Window::dock(HWND beside, Side side, SIZE size) {
+    RECT to{};
+    if (!GetWindowRect(beside, &to)) return;
+    const RECT work = work_area_at(beside);
+    const LONG gap = cell().w;
+    LONG x = to.right - size.cx, y = to.top;
+    switch (side) {
+        case Side::Left:  x = std::max(to.left - gap - size.cx, work.left); break;
+        case Side::Right: x = std::min(to.right + gap, work.right - size.cx); break;
+        case Side::Above: y = std::max(to.top - size.cy - gap, work.top); break;
+    }
+    set_bounds(x, y, size.cx, size.cy, true, false);
+}
+
 RECT Window::work_area_at(HWND hwnd) {
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);

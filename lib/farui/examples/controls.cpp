@@ -1,6 +1,8 @@
 // farui's controls on a character grid, as in Far: a settings window that takes its size from its
 // font, Far's copy dialog, a warning, every control in every state, and a window with a text.
+#include "farui/app.h"
 #include "farui/char_window.h"
+#include "farui/fonts.h"
 #include "farui/text_viewer.h"
 
 #include <algorithm>
@@ -12,26 +14,6 @@ using namespace farui;
 namespace {
 
 constexpr const wchar_t* kThemes[4] = { L"far-black", L"far-navy", L"amber", L"green" };
-
-int CALLBACK add_font(const LOGFONTW* lf, const TEXTMETRICW* tm, DWORD type, LPARAM lp) {
-    bool fixed = (tm->tmPitchAndFamily & TMPF_FIXED_PITCH) == 0; // the flag says the opposite of its name
-    if ((type & TRUETYPE_FONTTYPE) && fixed && lf->lfFaceName[0] != L'@' && lf->lfCharSet != SYMBOL_CHARSET) {
-        reinterpret_cast<std::vector<std::wstring>*>(lp)->push_back(lf->lfFaceName);
-    }
-    return 1;
-}
-
-std::vector<std::wstring> fixed_fonts() {
-    std::vector<std::wstring> out;
-    LOGFONTW lf{};
-    lf.lfCharSet = DEFAULT_CHARSET;
-    HDC dc = GetDC(nullptr);
-    EnumFontFamiliesExW(dc, &lf, add_font, reinterpret_cast<LPARAM>(&out), 0);
-    ReleaseDC(nullptr, dc);
-    std::sort(out.begin(), out.end());
-    out.erase(std::unique(out.begin(), out.end()), out.end());
-    return out;
-}
 
 enum Id {
     kTheme = 1, // and the next three
@@ -113,11 +95,10 @@ struct Demo {
         f.radio(kTheme + 2, 1, 40, 0, L"A&mber CRT", false);
         f.radio(kTheme + 3, 1, 56, 0, L"Matri&x Green", false);
         f.label(0, 1, L"Hot&key:");
-        f.edit(kHotkey, 9, 1, 64, L"Alt+Space");
+        f.hotkey(kHotkey, 9, 1, 64, { MOD_ALT, VK_SPACE });
         f.label(0, 2, L"&Font:");
-        auto fonts = fixed_fonts();
+        auto fonts = fixed_fonts(theme.font_name);
         int current = static_cast<int>(std::find(fonts.begin(), fonts.end(), theme.font_name) - fonts.begin());
-        if (current == static_cast<int>(fonts.size())) fonts.push_back(theme.font_name);
         f.combo(kFont, 9, 2, 46, fonts, current);
         f.label(58, 2, L"Si&ze:");
         f.number(kSize, 64, 2, 9, static_cast<int>(theme.font_size), 10, 36);
@@ -266,13 +247,7 @@ struct Demo {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    start_app();
     Demo demo;
-    if (!demo.create(hinst)) return 1;
-    MSG msg{};
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-    return 0;
+    return demo.create(hinst) ? run_app() : 1;
 }

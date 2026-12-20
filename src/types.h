@@ -1,5 +1,6 @@
 #pragma once
 
+#include "farui/hotkey.h"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -156,8 +157,7 @@ struct AppConfig {
     int          width         = 1040;
     int          max_visible   = 14;
     int          detail_col    = 260;    // default X offset (px) for middle detail column
-    uint32_t     hotkey_mods   = 0x0001; // MOD_ALT
-    uint32_t     hotkey_vk     = 0x20;   // VK_SPACE
+    farui::Hotkey hotkey{ MOD_ALT, VK_SPACE }; // shows and hides Fire
     std::wstring editor;                 // optional favorite editor for Quick Actions (e.g. "code", "notepad++")
     std::wstring file_manager;           // optional favorite file manager (e.g. "far.exe", "totalcmd64.exe")
     bool         enable_apps       = true;

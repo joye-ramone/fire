@@ -28,7 +28,7 @@ void DropList::show() {
     find_.clear();
     shown_.resize(items.size());
     std::iota(shown_.begin(), shown_.end(), 0);
-    scroll_top_ = selected - rows_ / 2;
+    cursor_.top = selected - rows_ / 2;
     move_to(selected);
 }
 
@@ -49,7 +49,7 @@ DropList::Result DropList::cancel() {
 }
 
 int DropList::current_item() const {
-    return open_ ? shown_[current_] : selected;
+    return open_ ? shown_[cursor_.selected] : selected;
 }
 
 void DropList::step(int dir) {
@@ -57,17 +57,8 @@ void DropList::step(int dir) {
     if (n > 0) selected = (selected + dir + n) % n;
 }
 
-void DropList::move_to(int row) {
-    int count = shown_count();
-    current_ = std::clamp(row, 0, count - 1);
-    scroll_top_ = std::clamp(scroll_top_, current_ - rows_ + 1, current_);
-    scroll_top_ = std::clamp(scroll_top_, 0, std::max(0, count - rows_));
-}
-
 void DropList::scroll_to(int top) {
-    int count = shown_count();
-    scroll_top_ = std::clamp(top, 0, std::max(0, count - rows_));
-    current_ = std::clamp(current_, scroll_top_, std::min(scroll_top_ + rows_, count) - 1);
+    cursor_.scroll_to(top, shown_count(), rows_);
 }
 
 // The current item stays if it matches, unless only others start with the text.
@@ -116,12 +107,11 @@ DropList::Result DropList::key(WPARAM vk, bool alt) {
         case VK_UP:
         case VK_DOWN: {
             if (alt) return choose();
-            int count = shown_count();
-            move_to((current_ + (vk == VK_DOWN ? 1 : -1) + count) % count);
+            cursor_.step(vk == VK_DOWN ? 1 : -1, true, shown_count(), rows_);
             return Result::Moved;
         }
-        case VK_PRIOR: move_to(current_ - page); return Result::Moved;
-        case VK_NEXT:  move_to(current_ + page); return Result::Moved;
+        case VK_PRIOR: move_to(cursor_.selected - page); return Result::Moved;
+        case VK_NEXT:  move_to(cursor_.selected + page); return Result::Moved;
         case VK_HOME:  move_to(0); return Result::Moved;
         case VK_END:   move_to(shown_count() - 1); return Result::Moved;
         case VK_BACK:
@@ -135,14 +125,14 @@ DropList::Result DropList::key(WPARAM vk, bool alt) {
 
 int DropList::row_at(float x, float y) const {
     if (!open_ || list_rect.empty() || row_h_ <= 0.0f || !rows_rect_.contains(x, y)) return -1;
-    int row = scroll_top_ + static_cast<int>((y - rows_rect_.y) / row_h_);
-    return row < std::min(scroll_top_ + rows_, shown_count()) ? row : -1;
+    int row = cursor_.top + static_cast<int>((y - rows_rect_.y) / row_h_);
+    return row < std::min(cursor_.top + rows_, shown_count()) ? row : -1;
 }
 
 bool DropList::hover(float x, float y) {
     int row = row_at(x, y);
-    if (row < 0 || row == current_) return false;
-    current_ = row;
+    if (row < 0 || row == cursor_.selected) return false;
+    cursor_.selected = row;
     return true;
 }
 
@@ -153,7 +143,7 @@ void DropList::draw_list(Screen& screen, const Theme& t, const Cells& field) {
     int wanted = std::min(kMaxRows, static_cast<int>(items.size()));
     bool down = below >= wanted || below >= above;
     rows_ = std::clamp(down ? below : above, 1, wanted);
-    move_to(current_);
+    move_to(cursor_.selected);
 
     Cells box{ field.x, down ? field.bottom() : field.y - rows_ - 2, field.w - 1, rows_ + 2 };
     auto rect = [](const Cells& c) {
@@ -167,12 +157,12 @@ void DropList::draw_list(Screen& screen, const Theme& t, const Cells& field) {
     row_h_ = 1.0f;
 
     int count = shown_count();
-    bar = draw_scroll_bar(screen, t, { box.right() - 1, rows.y, 1, rows_ }, count, rows_, scroll_top_); // on the border, as in Far
+    bar = draw_scroll_bar(screen, t, { box.right() - 1, rows.y, 1, rows_ }, count, rows_, cursor_.top); // on the border, as in Far
 
-    for (int i = 0; i < rows_ && scroll_top_ + i < count; ++i) {
-        int row = scroll_top_ + i, y = rows.y + i;
+    for (int i = 0; i < rows_ && cursor_.top + i < count; ++i) {
+        int row = cursor_.top + i, y = rows.y + i;
         const std::wstring& item = items[shown_[row]];
-        uint32_t fg = row == current_ ? t.sel_fg : t.item_fg, bg = row == current_ ? t.sel_bg : t.bg;
+        uint32_t fg = row == cursor_.selected ? t.sel_fg : t.item_fg, bg = row == cursor_.selected ? t.sel_bg : t.bg;
         screen.fill({ rows.x, y, rows.w, 1 }, U' ', fg, bg);
         if (shown_[row] == selected) screen.put_char(rows.x, y, U'\u221A', fg, bg); // Far's mark
         int x = rows.x + 2, room = rows.w - 2;

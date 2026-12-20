@@ -115,8 +115,8 @@ ScrollBar draw_scroll_bar(Screen& screen, const Theme& t, const Cells& at, int t
 
 // ---- The launcher's rows
 
-void draw_text_input(Screen& screen, const Theme& t, const Cells& row, std::wstring_view prompt,
-                     std::wstring_view query, std::wstring_view counter, bool show_cursor) {
+Cells draw_text_input(Screen& screen, const Theme& t, const Cells& row, std::wstring_view prompt,
+                      const TextEdit& query, int& scroll, std::wstring_view counter, bool focused, bool cursor_on) {
     screen.fill(row, U' ', t.input_fg, t.input_bg);
     int x = screen.put(row.x + 1, row.y, prompt, t.prompt_fg, t.input_bg) + 1;
     int right = row.right() - 1;
@@ -125,11 +125,9 @@ void draw_text_input(Screen& screen, const Theme& t, const Cells& row, std::wstr
         screen.put(right - w, row.y, counter, t.item_dim_fg, t.input_bg);
         right -= w + 2;
     }
-    // What does not fit is out of view on the left: the cursor is at the end.
-    int room = std::max(1, right - x - 1);
-    while (text_cells(query) > room) query.remove_prefix(std::max<size_t>(1, text_index_at_cell(query, 1)));
-    x = screen.put(x, row.y, query, t.input_fg, t.input_bg, room);
-    if (show_cursor) screen.cursor(x, row.y);
+    Cells at{ x, row.y, std::max(1, right - x), 1 };
+    draw_text_edit(screen, t, at, query, scroll, { .focused = focused, .cursor_on = cursor_on, .plain = true });
+    return at;
 }
 
 std::vector<Cells> draw_tab_bar(Screen& screen, const Theme& t, const Cells& row,
@@ -189,11 +187,17 @@ void draw_list_view(Screen& screen, const Theme& t, const Cells& area, const std
             right -= w + 2;
         }
         int room = std::max(0, right - x), title_w = room;
-        if (!row.detail.empty()) {
+        if (!row.detail.empty() || !row.path.empty()) {
             int column = std::max(detail_col, std::min(text_cells(row.title), room * 65 / 100) + 2);
             if (room - column >= 5) { // enough to say something
                 title_w = column - 2;
-                screen.put(x + column, y, row.detail, dim, bg, room - column);
+                std::wstring text = row.detail;
+                if (!row.path.empty()) {
+                    int after = text.empty() ? 0 : text_cells(text) + 2;
+                    std::wstring path = shorten_path(row.path, std::max(12, room - column - after));
+                    text = text.empty() ? path : path + L"  " + text;
+                }
+                screen.put(x + column, y, text, dim, bg, room - column);
             }
         }
         screen.put_marked(x, y, row.title, row.highlights, fg, t.match_fg, bg, title_w);
@@ -381,6 +385,41 @@ std::vector<std::wstring> wrap_text(std::wstring_view text, int cells) {
     return lines;
 }
 
+std::wstring shorten_path(std::wstring_view path, int cells) {
+    constexpr std::wstring_view kSlashes = L"\\/", kOmitted = L"\\...\\";
+    if (text_cells(path) <= cells) return std::wstring(path);
+
+    std::vector<std::wstring_view> parts; // the first one with the slashes before it
+    for (size_t from = 0; from < path.size();) {
+        size_t name = std::min(path.find_first_not_of(kSlashes, from), path.size());
+        size_t end = std::min(path.find_first_of(kSlashes, name), path.size());
+        if (name < end) parts.push_back(path.substr(parts.empty() ? 0 : name, end - (parts.empty() ? 0 : name)));
+        from = std::max(end, from + 1);
+    }
+    auto tail = [](std::wstring_view text, int room) { // what there is room for of its end
+        while (!text.empty() && text_cells(text) > room) text.remove_prefix(std::max<size_t>(1, text_index_at_cell(text, 1)));
+        return text;
+    };
+    if (parts.size() < 3) { // nothing to leave out but characters
+        int left = std::max(0, (cells - 3) / 2);
+        return std::wstring(path.substr(0, text_index_at_cell(path, left))) + L"..." + std::wstring(tail(path, std::max(0, cells - 3 - left)));
+    }
+    std::wstring left(parts.front()), right(tail(parts.back(), std::max(4, cells - text_cells(parts.front()) - 5)));
+    size_t a = 1, b = parts.size() - 2; // what is left to take, in turns from both ends
+    bool from_left = true;
+    for (int refused = 0; a <= b && refused < 2; from_left = !from_left) {
+        std::wstring_view part = parts[from_left ? a : b];
+        if (text_cells(left) + text_cells(right) + 5 + 1 + text_cells(part) > cells) {
+            ++refused;
+            continue;
+        }
+        refused = 0;
+        if (from_left) left.append(L"\\").append(parts[a++]);
+        else right = std::wstring(parts[b--]) + L"\\" + right;
+    }
+    return left + std::wstring(kOmitted) + right;
+}
+
 // ---- Controls
 
 int button_cells(std::wstring_view label) {
@@ -401,7 +440,8 @@ void draw_button(Screen& screen, const Theme& t, int x, int y, std::wstring_view
 void draw_text_edit(Screen& screen, const Theme& t, const Cells& at, const TextEdit& edit, int& scroll,
                     const EditState& state) {
     uint32_t fg = state.disabled ? t.disabled_fg() : t.input_fg;
-    uint32_t bg = state.hovered ? t.hover_bg(t.field_bg()) : t.field_bg();
+    uint32_t bg = state.plain ? t.input_bg : t.field_bg();
+    if (state.hovered) bg = t.hover_bg(bg);
     screen.fill(at, U' ', fg, bg);
     std::wstring_view text = edit.text;
     int caret = text_cells(text.substr(0, edit.caret));
@@ -445,68 +485,6 @@ int focus_next(std::span<const FocusItem> items, int current, int dir, bool skip
         return at;
     }
     return current;
-}
-
-// ---- ModalDialog
-
-void ModalDialog::move_focus(int dir) {
-    int first = is_input ? kInput : 0;
-    int count = (cancel_label.empty() ? 1 : 2) - first;
-    focused_btn = first + (focused_btn - first + dir + count) % count;
-}
-
-std::vector<std::wstring> ModalDialog::lines(int window_cols) const {
-    bool several = message.find(L'\n') != std::wstring::npos;
-    return wrap_text(message, std::clamp(window_cols - kDialogExtraCols - 4, 16, several ? 66 : 56));
-}
-
-Cells ModalDialog::size(int window_cols) const {
-    auto text = lines(window_cols);
-    int buttons = button_cells(ok_label) + (cancel_label.empty() ? 0 : 1 + button_cells(cancel_label));
-    int w = std::max({ is_input ? 50 : 30, buttons, text_cells(title) });
-    for (const auto& line : text) w = std::max(w, text_cells(line));
-    w = std::max(buttons, std::min(w, window_cols - kDialogExtraCols - 4));
-    int rows = static_cast<int>(text.size()) + (is_input ? 1 : 0) + 2; // and the line and the buttons
-    return { 0, 0, w + 4 + kDialogExtraCols, rows + 2 + kDialogExtraRows };
-}
-
-void ModalDialog::draw(Screen& screen, const Theme& theme, bool cursor_on, POINT mouse) {
-    if (!open) return;
-    const Theme t = warning ? theme.warning() : theme;
-    auto text = lines(screen.cols());
-    Cells sz = size(screen.cols());
-    sz.w -= kDialogExtraCols;
-    sz.h -= kDialogExtraRows;
-    Cells box{ (screen.cols() - sz.w) / 2, (screen.rows() - sz.h) / 2, sz.w, sz.h };
-    draw_dialog_margin(screen, t, box);
-    draw_frame(screen, t, box, { .title = title });
-
-    Cells row{ box.x + 2, box.y + 1, box.w - 4, 1 };
-    Align align = text.size() > 1 || is_input ? Align::Left : Align::Center;
-    for (const auto& line : text) {
-        put_aligned(screen, row, line, align, t.item_fg, t.bg);
-        ++row.y;
-    }
-    input_area = {};
-    if (is_input) {
-        input_area = row;
-        draw_text_edit(screen, t, row, input, input_scroll,
-                       { .focused = focused_btn == kInput, .hovered = row.contains(mouse.x, mouse.y), .cursor_on = cursor_on });
-        ++row.y;
-    }
-    draw_separator(screen, t, box, row.y++);
-
-    int ok_w = button_cells(ok_label), cancel_w = cancel_label.empty() ? 0 : button_cells(cancel_label);
-    int all = ok_w + (cancel_w ? cancel_w + 1 : 0);
-    ok_area = { row.x + (row.w - all) / 2, row.y, ok_w, 1 };
-    cancel_area = cancel_w ? Cells{ ok_area.right() + 1, row.y, cancel_w, 1 } : Cells{};
-    auto button = [&](int index, const Cells& at, std::wstring_view label) {
-        if (at.empty()) return;
-        draw_button(screen, t, at.x, at.y, label, { .is_default = default_btn == index, .focused = focused_btn == index,
-                                                    .hovered = at.contains(mouse.x, mouse.y) });
-    };
-    button(0, ok_area, ok_label);
-    button(1, cancel_area, cancel_label);
 }
 
 } // namespace farui

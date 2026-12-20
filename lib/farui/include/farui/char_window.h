@@ -62,7 +62,6 @@ private:
     bool               shown_ = false;
     bool               cursor_on_ = true;
     bool               grid_ = false;
-    bool               char_for_form_ = false; // the last key's character
     Window             win_; // last: its messages need the rest until it is destroyed
 };
 

@@ -265,19 +265,14 @@ void FileViewerWindow::reposition_beside(HWND anchor_hwnd) {
     RECT rc{};
     if (!GetWindowRect(anchor_hwnd, &rc)) return;
     win_.set_dpi(GetDpiForWindow(anchor_hwnd));
-    float s = win_.dpi_scale();
-    int px = rc.right + win_.cell().w;
-    int py = rc.top;
-    int pw = static_cast<int>(std::round(480.0f * s));
-    int ph = std::max(static_cast<int>(std::round(320.0f * s)), static_cast<int>(rc.bottom - rc.top));
-    int room = static_cast<int>(win_.work_area_at(anchor_hwnd).right) - px;
-    if (pw > room) pw = std::max(static_cast<int>(std::round(280.0f * s)), room);
-    farui::CellSize cell = win_.cell();
-    if (cell.w > 0 && cell.h > 0) {
-        pw -= pw % cell.w;
-        ph = (ph + cell.h / 2) / cell.h * cell.h;
-    }
-    win_.set_bounds(px, py, pw, ph, true, false);
+    const float s = win_.dpi_scale();
+    const farui::CellSize cell = win_.cell();
+    if (cell.w <= 0 || cell.h <= 0) return;
+    auto px = [s](float at_96_dpi) { return static_cast<int>(std::round(at_96_dpi * s)); };
+    int room = static_cast<int>(win_.work_area_at(anchor_hwnd).right - rc.right) - cell.w;
+    int w = std::clamp(room, px(280.0f), px(480.0f));
+    int h = std::max(px(320.0f), static_cast<int>(rc.bottom - rc.top));
+    win_.dock(anchor_hwnd, farui::Window::Side::Right, { w - w % cell.w, (h + cell.h / 2) / cell.h * cell.h });
 }
 
 void FileViewerWindow::set_file(const std::wstring& file_path) {

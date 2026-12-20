@@ -58,71 +58,6 @@ static bool parse_bool(const std::wstring& val, bool fallback) {
     return fallback;
 }
 
-static void parse_hotkey(const std::wstring& val, uint32_t& mods, uint32_t& vk) {
-    uint32_t m = 0;
-    uint32_t k = 0;
-    std::wstringstream ss(val);
-    std::wstring tok;
-    while (std::getline(ss, tok, L'+')) {
-        auto t = to_lower(trim(tok));
-        if (t == L"alt") m |= MOD_ALT;
-        else if (t == L"ctrl" || t == L"control") m |= MOD_CONTROL;
-        else if (t == L"shift") m |= MOD_SHIFT;
-        else if (t == L"win" || t == L"super") m |= MOD_WIN;
-        else if (t == L"space") k = VK_SPACE;
-        else if (t == L"tab") k = VK_TAB;
-        else if (t == L"enter" || t == L"return") k = VK_RETURN;
-        else if (t == L"escape" || t == L"esc") k = VK_ESCAPE;
-        else if (t == L"`" || t == L"tilde" || t == L"grave") k = VK_OEM_3;
-        else if (t == L"insert" || t == L"ins") k = VK_INSERT;
-        else if (t == L"delete" || t == L"del") k = VK_DELETE;
-        else if (t == L"home") k = VK_HOME;
-        else if (t == L"end") k = VK_END;
-        else if (t == L"pgup" || t == L"pageup") k = VK_PRIOR;
-        else if (t == L"pgdn" || t == L"pagedown") k = VK_NEXT;
-        else if (t == L"pause") k = VK_PAUSE;
-        else if (t.size() == 1 && iswalnum(t[0])) k = static_cast<uint32_t>(towupper(t[0]));
-        else if (t.size() >= 2 && t[0] == L'f') {
-            try {
-                int fn = std::stoi(t.substr(1));
-                if (fn >= 1 && fn <= 24) k = VK_F1 + (fn - 1);
-            } catch (...) {}
-        }
-    }
-    if (k != 0) {
-        mods = m;
-        vk = k;
-    }
-}
-
-std::wstring format_hotkey(uint32_t mods, uint32_t vk) {
-    std::wstring key;
-    if (vk == VK_SPACE) key = L"Space";
-    else if (vk == VK_TAB) key = L"Tab";
-    else if (vk == VK_RETURN) key = L"Enter";
-    else if (vk == VK_ESCAPE) key = L"Esc";
-    else if (vk == VK_OEM_3) key = L"`";
-    else if (vk == VK_INSERT) key = L"Insert";
-    else if (vk == VK_DELETE) key = L"Delete";
-    else if (vk == VK_HOME) key = L"Home";
-    else if (vk == VK_END) key = L"End";
-    else if (vk == VK_PRIOR) key = L"PgUp";
-    else if (vk == VK_NEXT) key = L"PgDn";
-    else if (vk == VK_PAUSE) key = L"Pause";
-    else if (vk >= '0' && vk <= '9') key.push_back(static_cast<wchar_t>(vk));
-    else if (vk >= 'A' && vk <= 'Z') key.push_back(static_cast<wchar_t>(vk));
-    else if (vk >= VK_F1 && vk <= VK_F24) key = L"F" + std::to_wstring(vk - VK_F1 + 1);
-    else return L"";
-
-    std::wstring out;
-    if (mods & MOD_CONTROL) out += L"Ctrl+";
-    if (mods & MOD_ALT)     out += L"Alt+";
-    if (mods & MOD_SHIFT)   out += L"Shift+";
-    if (mods & MOD_WIN)     out += L"Win+";
-    out += key;
-    return out;
-}
-
 // Splits a command string into executable target + arguments (handles quoted paths).
 static void split_command_and_args(const std::wstring& cmdline, std::wstring& target, std::wstring& args) {
     std::wstring s = trim(cmdline);
@@ -304,7 +239,7 @@ AppConfig load_config(const std::wstring& path) {
             } else if (lk == L"detail_col") {
                 try { cfg.detail_col = std::clamp(std::stoi(val), 100, 600); } catch (...) {}
             } else if (lk == L"hotkey") {
-                parse_hotkey(val, cfg.hotkey_mods, cfg.hotkey_vk);
+                farui::parse_hotkey(val, cfg.hotkey);
             } else if (lk == L"editor") {
                 cfg.editor = val;
             } else if (lk == L"file_manager") {

@@ -1,5 +1,6 @@
 #include "settings_dialog.h"
 #include "config.h"
+#include "farui/fonts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,41 +29,6 @@ int detect_preset(const Theme& t) {
     return 0;
 }
 
-int CALLBACK enum_mono_fonts_cb(const LOGFONTW* lf, const TEXTMETRICW* tm, DWORD font_type, LPARAM lp) {
-    if (!lf || !tm || lf->lfFaceName[0] == L'@' || lf->lfFaceName[0] == L'\0') return 1;
-    // DirectWrite requires TrueType/OpenType outline fonts (exclude legacy raster .fon fonts),
-    // and in GDI TEXTMETRICW, (tmPitchAndFamily & TMPF_FIXED_PITCH) == 0 means fixed-width monospace!
-    if ((font_type & TRUETYPE_FONTTYPE) == 0) return 1;
-    if ((tm->tmPitchAndFamily & TMPF_FIXED_PITCH) != 0) return 1;
-    if (lf->lfCharSet == SYMBOL_CHARSET) return 1;
-
-    auto* list = reinterpret_cast<std::vector<std::wstring>*>(lp);
-    std::wstring name(lf->lfFaceName);
-    if (std::find(list->begin(), list->end(), name) == list->end()) {
-        list->push_back(std::move(name));
-    }
-    return 1;
-}
-
-std::vector<std::wstring> list_monospace_fonts(const std::wstring& current_font) {
-    std::vector<std::wstring> out;
-    HDC dc = GetDC(nullptr);
-    if (dc) {
-        LOGFONTW lf{};
-        lf.lfCharSet = DEFAULT_CHARSET;
-        EnumFontFamiliesExW(dc, &lf, enum_mono_fonts_cb, reinterpret_cast<LPARAM>(&out), 0);
-        ReleaseDC(nullptr, dc);
-    }
-    std::sort(out.begin(), out.end());
-    if (!current_font.empty() && std::find(out.begin(), out.end(), current_font) == out.end()) {
-        out.insert(out.begin(), current_font);
-    }
-    if (out.empty()) {
-        out = { L"Consolas", L"Cascadia Mono", L"Lucida Console", L"Courier New" };
-    }
-    return out;
-}
-
 } // namespace
 
 void SettingsDialog::open(HINSTANCE hinst,
@@ -81,7 +47,6 @@ void SettingsDialog::open(HINSTANCE hinst,
     build_form(cfg);
 
     if (!created_) {
-        win_.on_key = [this](WPARAM vk, bool alt, bool repeat) { return on_key(vk, alt, repeat); };
         win_.on_close = [this] { close(); };
         if (!win_.create(hinst, L"FireSettingsDialogClass", L"Fire Settings", farui::WindowMode::App, 101)) return;
         win_.open(form_);
@@ -112,13 +77,11 @@ void SettingsDialog::build_form(const AppConfig& cfg) {
     f.radio(kPreset + 2, 1, 40, 0, L"A&mber CRT", initial_preset_ == 2);
     f.radio(kPreset + 3, 1, 56, 0, L"Matri&x Green", initial_preset_ == 3);
 
-    hotkey_mods_ = initial_hotkey_mods_ = cfg.hotkey_mods;
-    hotkey_vk_ = initial_hotkey_vk_ = cfg.hotkey_vk;
+    initial_hotkey_ = cfg.hotkey;
     f.label(0, 1, L"Hot&key:");
-    f.field(kHotkey, kField, 1, kWhole - kField, {});
-    show_hotkey();
+    f.hotkey(kHotkey, kField, 1, kWhole - kField, cfg.hotkey);
 
-    auto fonts = list_monospace_fonts(cfg.font_name);
+    auto fonts = farui::fixed_fonts(cfg.font_name);
     auto same = [&](const std::wstring& name) { return _wcsicmp(name.c_str(), cfg.font_name.c_str()) == 0; };
     auto current = std::find_if(fonts.begin(), fonts.end(), same);
     initial_font_ = current == fonts.end() ? 0 : static_cast<int>(current - fonts.begin());
@@ -222,11 +185,8 @@ void SettingsDialog::save_and_close() {
         updates.push_back({ L"theme", L"hint_fg",     hex(pt.hint_fg) });
     }
 
-    if (hotkey_mods_ != initial_hotkey_mods_ || hotkey_vk_ != initial_hotkey_vk_) {
-        std::wstring hk = format_hotkey(hotkey_mods_, hotkey_vk_);
-        if (!hk.empty()) {
-            updates.push_back({ L"general", L"hotkey", hk });
-        }
+    if (farui::Hotkey hotkey = form_.get(kHotkey).hotkey; hotkey != initial_hotkey_) {
+        updates.push_back({ L"general", L"hotkey", farui::hotkey_text(hotkey) });
     }
     const auto& fonts = form_.get(kFont).list;
     if (fonts.selected != initial_font_) {
@@ -271,46 +231,9 @@ void SettingsDialog::on_change(farui::Control& c) {
     } else if (c.id == kFontSize) {
         theme_.font_size = static_cast<float>(c.value);
     } else {
-        if (c.id == kHotkey) show_hotkey();
         return;
     }
     win_.set_theme(theme_);
-}
-
-void SettingsDialog::show_hotkey() {
-    farui::Control& c = form_.get(kHotkey);
-    c.label = c.checked ? L"Press new hotkey combo... (Esc to cancel)"
-                        : format_hotkey(hotkey_mods_, hotkey_vk_) + L"   (Enter / Click to change)";
-}
-
-// Takes the keys while a new hotkey is pressed.
-bool SettingsDialog::on_key(WPARAM vk, bool alt, bool repeat) {
-    farui::Control& field = form_.get(kHotkey);
-    if (!field.checked) return false;
-    if (repeat) return true;
-    auto is_down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
-    if (vk != VK_ESCAPE) {
-        switch (vk) {
-            case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-            case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-            case VK_MENU: case VK_LMENU: case VK_RMENU:
-            case VK_LWIN: case VK_RWIN:
-                return true;
-        }
-        uint32_t mods = 0;
-        if (is_down(VK_CONTROL)) mods |= MOD_CONTROL;
-        if (alt || is_down(VK_MENU)) mods |= MOD_ALT;
-        if (is_down(VK_SHIFT)) mods |= MOD_SHIFT;
-        if (is_down(VK_LWIN) || is_down(VK_RWIN)) mods |= MOD_WIN;
-        uint32_t key = static_cast<uint32_t>(vk);
-        if ((mods == 0 && (key < VK_F1 || key > VK_F24)) || format_hotkey(mods, key).empty()) return true;
-        hotkey_mods_ = mods;
-        hotkey_vk_ = key;
-    }
-    field.checked = false;
-    show_hotkey();
-    win_.refresh();
-    return true;
 }
 
 } // namespace fire

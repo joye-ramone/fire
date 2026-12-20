@@ -37,4 +37,15 @@ private:
     void   erase(size_t from, size_t to);
 };
 
+// The left button in a text: it puts the caret there, selects while it is held, and takes a whole
+// word when it comes twice. at is the character under the mouse.
+struct TextEditMouse {
+    bool   selecting = false;
+    DWORD  last_time = 0; // of the last press, 0: none that a second one could follow
+    size_t last_at = 0;
+
+    void press(TextEdit& edit, size_t at, bool shift, DWORD time);
+    void drag(TextEdit& edit, size_t at) const { if (selecting) edit.move_to(at, true); }
+};
+
 } // namespace farui

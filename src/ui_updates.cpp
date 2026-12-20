@@ -46,26 +46,24 @@ void LauncherWindow::start_updates() {
     }
     if (wcscmp(kVersion, L"0.0.0") == 0 || !can_write(config_path_)) return;
 
-    open_modal(L" UPDATES ",
-               L"Look for a new version of Fire once a day?\n"
-               L"Fire then asks github.com, which sees the address of this computer. "
-               L"A new version is installed only when you say so.\n"
-               L"The answer is kept in fire.ini: check_updates, in [general].",
-               L" Yes ", L" No ");
-    // It may come up while something is typed: letters do not answer it, and Enter alone does not say yes.
-    modal_takes_letters_ = false;
-    confirm_dialog_.set_default(1);
-    modal_on_ok_ = [this](const std::wstring&) {
+    ask({ .title = L"UPDATES",
+          .text = L"Look for a new version of Fire once a day?\n"
+                  L"Fire then asks github.com, which sees the address of this computer. "
+                  L"A new version is installed only when you say so.\n"
+                  L"The answer is kept in fire.ini: check_updates, in [general].",
+          .ok = L"Yes", .cancel = L"No",
+          // It may come up while something is typed: letters do not answer it, and Enter alone does not say yes.
+          .cancel_is_default = true, .letters = false },
+    [this](const std::wstring&) {
         config_.check_updates = true;
         set_ini_key(config_path_, L"general", L"check_updates", L"true");
         sync_view();
         check_updates_if_due();
-    };
-    modal_on_no_ = [this]() {
+    },
+    [this]() {
         config_.check_updates = false;
         set_ini_key(config_path_, L"general", L"check_updates", L"false");
-    };
-    sync_view();
+    });
 }
 
 // Not while a notice is there: its button is about the last answer.
@@ -84,13 +82,11 @@ void LauncherWindow::check_for_updates() {
 }
 
 void LauncherWindow::show_update_waiting() {
-    open_modal(L" UPDATES ",
-               updating_ ? L"Getting Fire " + updater_->state().release.version + L" from github.com..."
-                         : std::wstring(L"Asking github.com for a newer version..."),
-               L" Hide ", L"");
+    ask({ .title = L"UPDATES",
+          .text = updating_ ? L"Getting Fire " + updater_->state().release.version + L" from github.com..."
+                            : std::wstring(L"Asking github.com for a newer version..."),
+          .ok = L"Hide" });
     update_waited_for_ = true;
-    modal_on_ok_ = [this](const std::wstring&) { sync_view(); };
-    sync_view();
 }
 
 // What the last check or installation came to.
@@ -100,33 +96,29 @@ void LauncherWindow::show_update_result() {
     const std::wstring status = ghupdate::text(state.status);
     switch (state.status) {
         case ghupdate::Status::Available:
-            open_modal(L" UPDATES ",
-                       name + L" is available. This is Fire " + kVersion + L".\n" +
-                           (state.writable ? L"" : L"Fire's folder cannot be written to, so the new version has to be put there by hand.\n") +
-                           L"What is new: " + state.release.page,
-                       state.writable ? L" Update " : L" Open the page ", L" Later ");
-            modal_on_ok_ = [this](const std::wstring&) { accept_update(false); };
+            ask({ .title = L"UPDATES",
+                  .text = name + L" is available. This is Fire " + kVersion + L".\n" +
+                          (state.writable ? L"" : L"Fire's folder cannot be written to, so the new version has to be put there by hand.\n") +
+                          L"What is new: " + state.release.page,
+                  .ok = state.writable ? L"Update" : L"Open the page", .cancel = L"Later" },
+                [this](const std::wstring&) { accept_update(false); });
             break;
         case ghupdate::Status::Installed:
         case ghupdate::Status::RestartNeeded:
-            open_modal(L" UPDATES ",
-                       name + L" is installed.\nIt runs when Fire is started again. Until then this is Fire " + kVersion + L".",
-                       L" Restart Fire ", L" Later ");
-            modal_on_ok_ = [this](const std::wstring&) { restart(); };
+            ask({ .title = L"UPDATES",
+                  .text = name + L" is installed.\nIt runs when Fire is started again. Until then this is Fire " + kVersion + L".",
+                  .ok = L"Restart Fire", .cancel = L"Later" },
+                [this](const std::wstring&) { restart(); });
             break;
         case ghupdate::Status::UpToDate:
-            open_modal(L" UPDATES ", L"This is Fire " + std::wstring(kVersion) + L".\n" + status, L" OK ", L"");
-            modal_on_ok_ = [this](const std::wstring&) { sync_view(); };
+            ask({ .title = L"UPDATES", .text = L"This is Fire " + std::wstring(kVersion) + L".\n" + status });
             break;
         default:
-            open_modal(L" UPDATES ",
-                       std::wstring(update_tried_ ? L"Fire could not be updated." : L"Could not check for updates.") + L"\n" +
-                           status + (state.error ? L" (" + std::to_wstring(state.error) + L")" : std::wstring()),
-                       L" OK ", L"");
-            modal_on_ok_ = [this](const std::wstring&) { sync_view(); };
+            ask({ .title = L"UPDATES",
+                  .text = std::wstring(update_tried_ ? L"Fire could not be updated." : L"Could not check for updates.") + L"\n" +
+                          status + (state.error ? L" (" + std::to_wstring(state.error) + L")" : std::wstring()) });
             break;
     }
-    sync_view();
 }
 
 // kMsgUpdate: a check or an installation is done.

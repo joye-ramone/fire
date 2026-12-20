@@ -37,10 +37,8 @@ private:
     };
 
     void build_form(const AppConfig& cfg);
-    bool on_key(WPARAM vk, bool alt, bool repeat);
     void on_change(farui::Control& c);
     void on_button(int id);
-    void show_hotkey();
     void save_and_close();
     int  chosen_preset();
 
@@ -55,13 +53,10 @@ private:
     // What was there when it was opened: only what is changed is saved.
     int                   initial_preset_ = 0;
     int                   initial_font_ = 0;
+    farui::Hotkey         initial_hotkey_;
     std::vector<IniValue> checks_;
     std::vector<IniValue> numbers_;
-    uint32_t              initial_hotkey_mods_ = MOD_ALT;
-    uint32_t              initial_hotkey_vk_ = VK_SPACE;
 
-    uint32_t              hotkey_mods_ = MOD_ALT;
-    uint32_t              hotkey_vk_ = VK_SPACE;
 };
 
 } // namespace fire

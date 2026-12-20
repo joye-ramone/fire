@@ -121,4 +121,13 @@ bool TextEdit::key(WPARAM vk, bool ctrl, bool shift, HWND owner) {
     return false;
 }
 
+void TextEditMouse::press(TextEdit& edit, size_t at, bool shift, DWORD time) {
+    bool twice = last_time != 0 && time - last_time <= GetDoubleClickTime() && at == last_at;
+    last_at = at;
+    last_time = twice ? 0 : std::max<DWORD>(1, time);
+    selecting = !twice;
+    if (twice) edit.select_word(at);
+    else edit.move_to(at, shift);
+}
+
 } // namespace farui

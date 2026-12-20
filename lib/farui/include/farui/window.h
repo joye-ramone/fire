@@ -95,6 +95,10 @@ public:
 
     // For a window that sets its size by what is in it:
     void move_to_cursor_monitor(); // before it is shown, so dpi_scale() is the one it will have
+    // Shows it beside another window, one character away and inside its work area, without the focus:
+    // at the left or the right with the upper ends in line, or above with the right ends in line.
+    enum class Side { Left, Right, Above };
+    void dock(HWND beside, Side side, SIZE size);
     void set_dpi(UINT dpi) { if (dpi > 0) dpi_scale_ = static_cast<float>(dpi) / 96.0f; }
     void set_fixed_size();         // the user cannot change it
     // Takes the theme, with a smaller font where a window of so many cells would not fit into

@@ -74,6 +74,10 @@ private:
     farui::ViewModel build_view_model() const;
     void sync_view();
 
+    int  match_count() const { return static_cast<int>(matches_.size()); }
+    const Item* selected_item() const { return list_.has(match_count()) ? matches_[list_.selected].item : nullptr; }
+    void apply_query(); // it has changed, or what it searches in
+    void fit_list() { list_.fit(match_count(), config_.max_visible); }
     void rebuild_matches(bool preserve_scroll = false);
     void trigger_everything_if_needed();
     void maybe_load_more_everything();
@@ -104,9 +108,9 @@ private:
     void add_tray_icon();
     void remove_tray_icon();
     void show_tray_menu();
-    void open_modal(std::wstring title, std::wstring message, std::wstring ok_label, std::wstring cancel_label);
-    void close_modal(bool ok);
-    void drop_modal();
+    void ask(farui::Question question, std::function<void(const std::wstring&)> on_ok = {},
+             std::function<void()> on_no = {});
+    void drop_question();
 
     // Newer versions of Fire (ui_updates.cpp)
     void check_for_updates();
@@ -176,23 +180,20 @@ private:
     struct NavState {
         ScopeFilter  scope = ScopeFilter::Recent;
         int          active_menu_idx = -1;
-        std::wstring query;
-        int          selected = 0;
-        int          scroll_top = 0;
+        farui::TextEdit query;
+        farui::ListCursor list;
     };
     std::vector<NavState> nav_stack_;
-    std::wstring      query_;
-    std::wstring      saved_query_;
-    int               saved_selected_ = 0;
-    int               saved_scroll_top_ = 0;
+    farui::TextEdit   query_;
+    farui::TextEdit   saved_query_;
+    farui::ListCursor saved_list_;
     ScopeFilter       scope_ = ScopeFilter::Recent;
     ActiveMode        active_mode_ = ActiveMode::None;
     int               active_menu_idx_ = -1;
     bool              action_mode_ = false;
     Item              action_target_;
     std::vector<Item> action_items_;
-    int               selected_ = 0;
-    int               scroll_top_ = 0;
+    farui::ListCursor list_; // in matches_
 
     // Async I/O worker state (never blocks UI thread on slow disks/network drives)
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
@@ -234,14 +235,8 @@ private:
     const farui::IconPixels*       current_icon_ptr_ = nullptr;
     uint64_t                       current_icon_id_ = 0;
 
-    // Previously focused window (for Window Tiling) + confirmation/input modal
+    // Previously focused window (for Window Tiling)
     HWND               prev_fg_hwnd_ = nullptr;
-    farui::ModalDialog confirm_dialog_;
-    Item               pending_confirm_item_;
-    bool               pending_confirm_ctrl_ = false;
-    std::function<void(const std::wstring&)> modal_on_ok_;
-    std::function<void()>                    modal_on_no_; // its other button, not Esc
-    bool               modal_takes_letters_ = true;        // Y and N answer it
 
     std::unique_ptr<ghupdate::Updater> updater_;
     farui::Notice      notice_;

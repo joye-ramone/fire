@@ -1,13 +1,18 @@
 option(FARUI_BUILD_EXAMPLES "Build standalone farui examples" OFF)
 
 add_library(farui STATIC
+    src/app.cpp
     src/canvas.cpp
     src/window.cpp
     src/widgets.cpp
     src/clipboard.cpp
+    src/fonts.cpp
+    src/hotkey.cpp
     src/text_edit.cpp
     src/text_viewer.cpp
     src/scroll_bar.cpp
+    src/list_cursor.cpp
+    src/list_box.cpp
     src/drop_list.cpp
     src/screen.cpp
     src/form.cpp

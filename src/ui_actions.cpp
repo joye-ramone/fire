@@ -180,11 +180,8 @@ std::vector<std::wstring> get_clipboard_hdrop_paths(HWND owner) {
 } // namespace
 
 void LauncherWindow::open_quick_actions() {
-    if (action_mode_ || matches_.empty() || selected_ < 0 || selected_ >= static_cast<int>(matches_.size())) {
-        return;
-    }
-    const Item* sel = matches_[selected_].item;
-    if (!sel) return;
+    const Item* sel = selected_item();
+    if (action_mode_ || !sel) return;
 
     action_target_ = *sel;
     action_items_.clear();
@@ -336,12 +333,10 @@ void LauncherWindow::open_quick_actions() {
     }
 
     saved_query_ = query_;
-    saved_selected_ = selected_;
-    saved_scroll_top_ = scroll_top_;
-    query_.clear();
+    saved_list_ = list_;
+    query_.set({});
     action_mode_ = true;
-    selected_ = 0;
-    scroll_top_ = 0;
+    list_.reset();
     rebuild_matches();
     sync_view();
 }
@@ -351,20 +346,10 @@ void LauncherWindow::close_quick_actions() {
     action_mode_ = false;
     action_items_.clear();
     query_ = saved_query_;
-    saved_query_.clear();
+    saved_query_ = {};
     rebuild_matches();
-    if (matches_.empty()) {
-        selected_ = 0;
-        scroll_top_ = 0;
-    } else {
-        selected_ = std::clamp(saved_selected_, 0, static_cast<int>(matches_.size()) - 1);
-        int max_scroll = std::max(0, static_cast<int>(matches_.size()) - config_.max_visible);
-        scroll_top_ = std::clamp(saved_scroll_top_, 0, max_scroll);
-        if (selected_ < scroll_top_) scroll_top_ = selected_;
-        if (selected_ >= scroll_top_ + config_.max_visible) {
-            scroll_top_ = selected_ - config_.max_visible + 1;
-        }
-    }
+    list_ = saved_list_;
+    fit_list();
     sync_view();
 }
 
@@ -377,18 +362,8 @@ void LauncherWindow::pop_nav_state() {
     query_ = std::move(prev.query);
     if (scope_ == ScopeFilter::Audio) audio_items_ = enumerate_audio_outputs();
     rebuild_matches();
-    if (matches_.empty()) {
-        selected_ = 0;
-        scroll_top_ = 0;
-    } else {
-        selected_ = std::clamp(prev.selected, 0, static_cast<int>(matches_.size()) - 1);
-        int max_scroll = std::max(0, static_cast<int>(matches_.size()) - config_.max_visible);
-        scroll_top_ = std::clamp(prev.scroll_top, 0, max_scroll);
-        if (selected_ < scroll_top_) scroll_top_ = selected_;
-        if (selected_ >= scroll_top_ + config_.max_visible) {
-            scroll_top_ = selected_ - config_.max_visible + 1;
-        }
-    }
+    list_ = prev.list;
+    fit_list();
     trigger_everything_if_needed();
     sync_view();
 }
@@ -507,60 +482,39 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
                           win_.window(), config_.always_on_top);
     } else if (act_item.target == L"act:rename_file") {
         std::filesystem::path old_p(action_target_.target);
-        confirm_dialog_.open = true;
-        confirm_dialog_.is_input = true;
-        confirm_dialog_.title = L" RENAME ";
-        confirm_dialog_.message = L"New name for \"" + old_p.filename().wstring() + L"\":";
+        farui::Question q{ .title = L"RENAME", .text = L"New name for \"" + old_p.filename().wstring() + L"\":",
+                           .ok = L"Rename", .cancel = L"Cancel", .has_input = true };
         // The name without the extension is selected: typing replaces that and keeps the extension.
         std::error_code dir_ec;
         bool is_dir = std::filesystem::is_directory(old_p, dir_ec);
         std::wstring name = old_p.filename().wstring();
-        confirm_dialog_.input.set(name, is_dir ? name.size() : old_p.stem().wstring().size());
-        confirm_dialog_.ok_label = L" Rename ";
-        confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.set_default(0);
-        modal_on_ok_ = [this, old_p](const std::wstring& new_name) {
+        q.input.set(name, is_dir ? name.size() : old_p.stem().wstring().size());
+        ask(std::move(q), [this, old_p](const std::wstring& new_name) {
             if (!new_name.empty() && new_name != old_p.filename().wstring()) {
                 std::error_code ec;
                 std::filesystem::rename(old_p, old_p.parent_path() / new_name, ec);
             }
             close_quick_actions();
-            if (active_mode_ == ActiveMode::Path && !query_.empty()) start_async_path(query_);
+            if (active_mode_ == ActiveMode::Path && !query_.text.empty()) start_async_path(query_.text);
             sync_view();
-        };
-        sync_view();
+        });
     } else if (act_item.target == L"act:new_folder") {
         std::filesystem::path parent_p(action_target_.target);
-        confirm_dialog_.open = true;
-        confirm_dialog_.is_input = true;
-        confirm_dialog_.title = L" NEW FOLDER ";
-        confirm_dialog_.message = L"Create folder inside " + parent_p.wstring() + L":";
-        confirm_dialog_.input.set(L"");
-        confirm_dialog_.ok_label = L" Create ";
-        confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.set_default(0);
-        modal_on_ok_ = [this, parent_p](const std::wstring& folder_name) {
+        ask({ .title = L"NEW FOLDER", .text = L"Create folder inside " + parent_p.wstring() + L":",
+              .ok = L"Create", .cancel = L"Cancel", .has_input = true }, [this, parent_p](const std::wstring& folder_name) {
             if (!folder_name.empty()) {
                 std::error_code ec;
                 std::filesystem::create_directories(parent_p / folder_name, ec);
             }
             close_quick_actions();
-            if (active_mode_ == ActiveMode::Path && !query_.empty()) start_async_path(query_);
+            if (active_mode_ == ActiveMode::Path && !query_.text.empty()) start_async_path(query_.text);
             sync_view();
-        };
-        sync_view();
+        });
     } else if (act_item.target == L"act:delete_file") {
         std::wstring del_path = action_target_.target;
         std::wstring fname = std::filesystem::path(del_path).filename().wstring();
-        confirm_dialog_.open = true;
-        confirm_dialog_.is_input = false;
-        confirm_dialog_.warning = true;
-        confirm_dialog_.title = L" DELETE ";
-        confirm_dialog_.message = L"Move \"" + fname + L"\" to Recycle Bin?";
-        confirm_dialog_.ok_label = L" Delete ";
-        confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.set_default(1);
-        modal_on_ok_ = [this, del_path](const std::wstring&) {
+        ask({ .title = L"DELETE", .text = L"Move \"" + fname + L"\" to Recycle Bin?", .ok = L"Delete",
+              .cancel = L"Cancel", .warning = true, .cancel_is_default = true }, [this, del_path](const std::wstring&) {
             close_quick_actions();
             std::thread([p = del_path]() {
                 CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -574,10 +528,9 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
                 SHFileOperationW(&op);
                 CoUninitialize();
             }).detach();
-            if (active_mode_ == ActiveMode::Path && !query_.empty()) start_async_path(query_);
+            if (active_mode_ == ActiveMode::Path && !query_.text.empty()) start_async_path(query_.text);
             sync_view();
-        };
-        sync_view();
+        });
     } else if (act_item.target == L"act:proc_copy_pid") {
         Item copy_it;
         copy_it.kind = SourceKind::Calc;
@@ -605,15 +558,9 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         DWORD pid = action_target_.pid;
         std::wstring exe = action_target_.workdir;
         std::wstring title = action_target_.title;
-        confirm_dialog_.open = true;
-        confirm_dialog_.is_input = false;
-        confirm_dialog_.warning = true;
-        confirm_dialog_.title = L" RESTART PROCESS ";
-        confirm_dialog_.message = L"Terminate & relaunch \"" + std::filesystem::path(exe).filename().wstring() + L"\"?";
-        confirm_dialog_.ok_label = L" Restart ";
-        confirm_dialog_.cancel_label = L" Cancel ";
-        confirm_dialog_.set_default(1);
-        modal_on_ok_ = [this, pid, exe](const std::wstring&) {
+        ask({ .title = L"RESTART PROCESS",
+              .text = L"Terminate & relaunch \"" + std::filesystem::path(exe).filename().wstring() + L"\"?",
+              .ok = L"Restart", .cancel = L"Cancel", .warning = true, .cancel_is_default = true }, [this, pid, exe](const std::wstring&) {
             close_quick_actions();
             hide_popup();
             std::thread([pid, exe]() {
@@ -627,8 +574,7 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
                 ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, wd.empty() ? nullptr : wd.c_str(), SW_SHOWNORMAL);
                 CoUninitialize();
             }).detach();
-        };
-        sync_view();
+        });
     } else if (act_item.target.rfind(L"act:win_", 0) == 0 && action_target_.hwnd_val != 0) {
         HWND target_hwnd = reinterpret_cast<HWND>(action_target_.hwnd_val);
         std::wstring act_id = act_item.target;
@@ -693,7 +639,7 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         }).detach();
     } else if (act_item.target == L"act:run_console") {
         Item target = action_target_;
-        std::wstring saved_q = saved_query_;
+        std::wstring saved_q = saved_query_.text;
         bool is_shell_cmd = (target.kind == SourceKind::Shell);
         if (is_shell_cmd) {
             close_quick_actions();
@@ -759,9 +705,8 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
             b.kind = SourceKind::Custom;
             action_items_.push_back(std::move(b));
         }
-        query_.clear();
-        selected_ = 0;
-        scroll_top_ = 0;
+        query_.set({});
+        list_.reset();
         rebuild_matches();
         sync_view();
     } else if (act_item.target.rfind(L"act:git_checkout:", 0) == 0) {
@@ -786,8 +731,7 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
 }
 
 void LauncherWindow::run_selected(bool ctrl_mod) {
-    if (matches_.empty() || selected_ < 0 || selected_ >= static_cast<int>(matches_.size())) return;
-    const Item* item = matches_[selected_].item;
+    const Item* item = selected_item();
     if (!item || item->target.empty()) return;
 
     if (action_mode_) {
@@ -808,10 +752,9 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
                             (!item->title.empty() && item->title.back() == L'\\') ||
                             (item->kind == SourceKind::Tool && item->keywords.find(L"drive") != std::wstring::npos);
         if (is_dir_entry) {
-            query_ = item->target;
-            if (!query_.empty() && query_.back() != L'\\') query_.push_back(L'\\');
-            selected_ = 0;
-            scroll_top_ = 0;
+            query_.set(item->target);
+            if (!query_.text.empty() && query_.text.back() != L'\\') query_.insert(L"\\");
+            list_.reset();
             rebuild_matches();
             sync_view();
             return;
@@ -820,13 +763,13 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
 
     // Quick Note, Timer, Settings Dialog, and Hidden Tetris actions
     if (item->target == L"fire:prompt_timer") {
-        query_ = L"fire:timer ";
+        query_.set(L"fire:timer ");
         rebuild_matches();
         sync_view();
         return;
     }
     if (item->target == L"fire:prompt_note") {
-        query_ = L"fire:note ";
+        query_.set(L"fire:note ");
         rebuild_matches();
         sync_view();
         return;
@@ -865,7 +808,7 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
 
     if (item->kind == SourceKind::Group) {
         if (item->target.rfind(L"fire:scope:", 0) == 0) {
-            nav_stack_.push_back({ scope_, active_menu_idx_, query_, selected_, scroll_top_ });
+            nav_stack_.push_back({ scope_, active_menu_idx_, query_, list_ });
             std::wstring sname = item->target.substr(11);
             active_menu_idx_ = -1;
             if (sname == L"custom")        scope_ = ScopeFilter::Custom;
@@ -893,9 +836,8 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
                 if (!everything_active()) { nav_stack_.pop_back(); return; }
                 scope_ = ScopeFilter::Files;
             }
-            query_.clear();
-            selected_ = 0;
-            scroll_top_ = 0;
+            query_.set({});
+            list_.reset();
             rebuild_matches();
             sync_view();
             return;
@@ -904,11 +846,10 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
             try {
                 int idx = std::stoi(item->target.substr(10));
                 if (idx >= 0 && idx < static_cast<int>(config_.custom_menus.size())) {
-                    nav_stack_.push_back({ scope_, active_menu_idx_, query_, selected_, scroll_top_ });
+                    nav_stack_.push_back({ scope_, active_menu_idx_, query_, list_ });
                     active_menu_idx_ = idx;
-                    query_.clear();
-                    selected_ = 0;
-                    scroll_top_ = 0;
+                    query_.set({});
+                    list_.reset();
                     rebuild_matches();
                     sync_view();
                 }
@@ -934,18 +875,10 @@ void LauncherWindow::run_selected(bool ctrl_mod) {
                          (item->target == L"sys:signout") ||
                          (item->target == L"sys:emptybin");
     if (needs_confirm) {
-        pending_confirm_item_ = *item;
-        pending_confirm_ctrl_ = ctrl_mod;
-        confirm_dialog_.open = true;
-        confirm_dialog_.warning = true;
-        confirm_dialog_.title = L" CONFIRM ";
-        confirm_dialog_.message = (item->kind == SourceKind::Proc)
-            ? (L"Terminate " + item->target + L"?")
-            : (L"Run \"" + item->title + L"\"?");
-        confirm_dialog_.ok_label = L" Yes ";
-        confirm_dialog_.cancel_label = L" No ";
-        confirm_dialog_.set_default(1); // default safely to No
-        sync_view();
+        ask({ .title = L"CONFIRM",
+              .text = item->kind == SourceKind::Proc ? L"Terminate " + item->target + L"?" : L"Run \"" + item->title + L"\"?",
+              .ok = L"Yes", .cancel = L"No", .warning = true, .cancel_is_default = true }, // default safely to No
+            [this, confirmed = *item, ctrl_mod](const std::wstring&) { execute_confirmed_item(confirmed, ctrl_mod); });
         return;
     }
 
@@ -956,7 +889,7 @@ void LauncherWindow::execute_confirmed_item(const Item& item, bool ctrl_mod) {
     if (item.kind == SourceKind::Shell && !item.target.empty()) {
         record_shell_history(item.target);
     } else if (item.kind == SourceKind::Calc && !item.target.empty()) {
-        std::wstring expr = (active_mode_ == ActiveMode::Calc && !query_.empty()) ? query_ : item.subtitle;
+        std::wstring expr = (active_mode_ == ActiveMode::Calc && !query_.text.empty()) ? query_.text : item.subtitle;
         while (!expr.empty() && expr[0] == L' ') expr.erase(expr.begin());
         if (!expr.empty()) record_calc_history(expr, item.target);
     }
@@ -982,9 +915,9 @@ void LauncherWindow::execute_confirmed_item(const Item& item, bool ctrl_mod) {
     Item exec_copy = item;
     size_t ph1 = exec_copy.args.find(L"{1}");
     if (ph1 != std::wstring::npos) {
-        size_t sp_arg = query_.find(L' ');
-        std::wstring user_arg = (sp_arg != std::wstring::npos && sp_arg + 1 < query_.size())
-            ? query_.substr(sp_arg + 1) : L"";
+        size_t sp_arg = query_.text.find(L' ');
+        std::wstring user_arg = (sp_arg != std::wstring::npos && sp_arg + 1 < query_.text.size())
+            ? query_.text.substr(sp_arg + 1) : L"";
         exec_copy.args.replace(ph1, 3, user_arg);
     }
 
