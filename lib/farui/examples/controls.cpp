@@ -6,6 +6,8 @@
 #include "farui/text_viewer.h"
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,45 @@ enum Id {
     kDelete = 50, kDeleteCancel,
     kBar = 60, kMore, kStatesClose,
     kCheck = 100,
+    kEffects = 130, kReplay, kBreak, kEffectsClose, kLook = 140, kPart = 150, // and the next ones
+};
+
+struct Part {
+    const wchar_t* label;
+    float Effects::* value;
+};
+constexpr Part kParts[] = { // kStillParts that stand still, then those that move
+    { L"&Scanlines:",      &Effects::scanlines }, { L"&Glow:",          &Effects::glow },
+    { L"&Dark corners:",   &Effects::corners },   { L"C&urved glass:",  &Effects::curve },
+    { L"Color s&tripes:",  &Effects::stripes },   { L"Color fr&inges:", &Effects::fringes },
+    { L"&Polished glass:", &Effects::shine },     { L"Ic&y edges:",     &Effects::frost },
+    { L"Crac&ks:",         &Effects::cracks },
+    { L"&Flicker:",        &Effects::flicker },   { L"&Rolling band:",  &Effects::band },
+    { L"&Noise:",          &Effects::noise },     { L"&Wobble:",        &Effects::wobble },
+    { L"Afterg&low:",      &Effects::afterglow }, { L"Switc&h-on:",     &Effects::switch_on },
+    { L"Fla&mes:",         &Effects::flames },
+};
+
+constexpr int kStillParts = 9;
+
+struct Look {
+    const wchar_t* name;
+    Effects        effects;
+};
+const Look kLooks[] = {
+    { L"&Quiet", Effects::crt() },
+    { L"&Arcade", { .scanlines = 0.5f, .glow = 0.6f, .corners = 0.4f, .curve = 0.45f, .stripes = 0.5f, .fringes = 0.25f,
+                    .afterglow = 0.2f, .switch_on = 0.6f } },
+    { L"&Old terminal", { .scanlines = 0.45f, .glow = 0.8f, .corners = 0.5f, .curve = 0.6f, .flicker = 0.3f, .band = 0.35f,
+                          .noise = 0.2f, .afterglow = 0.8f, .switch_on = 0.8f } },
+    { L"&Broken", { .scanlines = 0.5f, .glow = 0.7f, .corners = 0.6f, .curve = 0.8f, .stripes = 0.2f, .fringes = 0.9f,
+                    .flicker = 0.8f, .band = 0.9f, .noise = 0.8f, .wobble = 0.8f, .afterglow = 0.5f, .switch_on = 1.0f } },
+    { L"On fire", { .scanlines = 0.2f, .glow = 0.6f, .corners = 0.3f, .flames = 0.7f, .switch_on = 0.5f } },
+    { L"Polished", { .glow = 0.4f, .shine = 0.8f } },
+    { L"Frozen", { .glow = 0.4f, .shine = 0.4f, .frost = 0.6f } },
+    { L"Smashed", { .scanlines = 0.2f, .glow = 0.5f, .corners = 0.3f, .shine = 0.7f, .cracks = 0.8f } },
+    { L"All at once", { .scanlines = 0.4f, .glow = 0.6f, .corners = 0.5f, .curve = 0.4f, .shine = 0.5f, .cracks = 0.8f,
+                        .noise = 0.3f, .flames = 0.6f, .switch_on = 0.6f } },
 };
 
 // A text that can be scrolled, wrapped and searched, and that grows.
@@ -73,21 +114,34 @@ struct TextDemo {
 struct Demo {
     CharWindow win;
     Theme      theme = Theme::from_preset(kThemes[0]);
-    Form       settings, copy, warning, states;
+    Effects    looks = Effects::crt(); // what the theme gets while they are on
+    int        hits = 0;
+    Form       settings, copy, warning, states, effects;
     TextDemo   text;
 
     void set_colors(int preset) {
         Theme t = Theme::from_preset(kThemes[preset]);
         t.font_name = theme.font_name;
         t.font_size = theme.font_size;
+        t.effects = theme.effects;
         theme = t;
+        apply_theme();
+    }
+
+    void apply_theme() {
         win.set_theme(theme);
+        if (text.win.hwnd()) text.win.set_theme(theme);
+    }
+
+    void apply_effects() {
+        theme.effects = effects.get(kEffects).checked ? looks : Effects{};
+        apply_theme();
     }
 
     void build_settings() {
         Form& f = settings;
         f.title = L"SETTINGS";
-        f.hints = L"F2 Theme  F3 Text  F5 Copy  F7 States  F8 Delete  F9 Grid  Esc Exit";
+        f.hints = L"F2 Theme  F3 Text  F4 Effects  F5 Copy  F7 States  F8 Delete  F9 Grid";
 
         f.label(0, 0, L"Theme:");
         f.radio(kTheme + 0, 1, 9, 0, L"Far &Black", true);
@@ -130,7 +184,7 @@ struct Demo {
             if (c.id >= kTheme && c.id < kTheme + 4) set_colors(c.id - kTheme);
             if (c.id == kFont) theme.font_name = c.list.items[c.list.current_item()];
             if (c.id == kSize) theme.font_size = static_cast<float>(c.value);
-            if (c.id == kFont || c.id == kSize) win.set_theme(theme);
+            if (c.id == kFont || c.id == kSize) apply_theme();
         };
         f.on_button = [this](Control& c) {
             if (c.id == kCopyOpen) win.open(copy);
@@ -212,15 +266,102 @@ struct Demo {
         f.on_cancel = [this] { win.close(states); };
     }
 
+    // Everything behind it changes at once.
+    void build_effects() {
+        Form& f = effects;
+        f.title = L"Old monitor";
+        f.hints = L"F6 On and off  Shift+F6 Next look";
+        f.check(kEffects, 0, 0, L"&Effects", theme.effects.any());
+        int x = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kLooks)); ++i) {
+            if (i == 5) x = 0; // five in a row
+            f.radio(kLook + i, 1, x, 1 + i / 5, kLooks[i].name, i == 0);
+            x += static_cast<int>(std::wstring_view(kLooks[i].name).size()) + 5;
+        }
+        f.line(0, 3, 29, L"Still");
+        f.line(33, 3, 29, L"Moving");
+        for (int i = 0; i < static_cast<int>(std::size(kParts)); ++i) {
+            bool still = i < kStillParts;
+            int column = still ? 0 : 33, row = 4 + (still ? i : i - kStillParts);
+            f.label(column, row, kParts[i].label);
+            f.number(kPart + i, column + 16, row, 13, 0, 0, 100, 5);
+        }
+        show_parts();
+        f.line(13);
+        f.button(kReplay, 14, L"Switch on again");
+        f.button(kBreak, 14, L"Break again");
+        f.button(kEffectsClose, 14, L"&Close", true);
+        f.on_change = [this](Control& c) {
+            if (c.id >= kPart) looks.*kParts[c.id - kPart].value = static_cast<float>(c.value) / 100.0f;
+            else if (c.id >= kLook) looks = kLooks[c.id - kLook].effects;
+            if (c.id != kEffects) effects.get(kEffects).checked = true;
+            show_parts();
+            apply_effects();
+            if (c.id < kPart) switch_on();
+        };
+        f.on_button = [this](Control& c) {
+            if (c.id == kEffectsClose) win.close(effects);
+            else if (c.id == kReplay) switch_on();
+            else break_glass();
+        };
+        f.on_cancel = [this] { win.close(effects); };
+    }
+
+    void show_parts() {
+        for (int i = 0; i < static_cast<int>(std::size(kParts)); ++i) {
+            effects.get(kPart + i).value = static_cast<int>(looks.*kParts[i].value * 100.0f + 0.5f);
+        }
+    }
+
+    void switch_on() {
+        win.window()->switch_on();
+        if (text.win.is_visible()) text.win.switch_on();
+        if (looks.cracks > 0.0f) break_glass();
+    }
+
+    // Somewhere else every time.
+    void break_glass() {
+        hits = (hits + 1) % 100;
+        float x = 0.15f + 0.7f * std::fmod(static_cast<float>(hits) * 0.618f, 1.0f);
+        float y = 0.15f + 0.7f * std::fmod(static_cast<float>(hits) * 0.382f + 0.3f, 1.0f);
+        win.window()->break_glass(x, y);
+        if (text.win.is_visible()) text.win.break_glass(x, y);
+    }
+
+    void next_look() {
+        int next = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kLooks)); ++i) {
+            if (effects.get(kLook + i).checked) next = (i + 1) % static_cast<int>(std::size(kLooks));
+        }
+        effects.choose_radio(effects.get(kLook + next));
+        looks = kLooks[next].effects;
+        effects.get(kEffects).checked = true;
+        show_parts();
+        apply_effects();
+        switch_on();
+    }
+
     bool create(HINSTANCE hinst, WindowMode mode = WindowMode::App) {
         build_settings();
         build_copy();
         build_warning();
         build_states();
+        build_effects();
         win.on_destroy = [] { PostQuitMessage(0); };
         win.on_key = [this, hinst](WPARAM vk, bool, bool) {
             if (vk == VK_F9) { // the cells, also over the dialogs
                 win.show_grid(!win.grid_shown());
+                return true;
+            }
+            if (vk == VK_F6) {
+                if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+                    next_look();
+                } else {
+                    Control& on = effects.get(kEffects);
+                    on.checked = !on.checked;
+                    apply_effects();
+                    switch_on();
+                }
                 return true;
             }
             if (win.top() != &settings || settings.list_open()) return false;
@@ -230,6 +371,7 @@ struct Demo {
                 settings.choose_radio(settings.get(kTheme + next));
                 set_colors(next);
             } else if (vk == VK_F3) text.open(hinst, theme, win.window());
+            else if (vk == VK_F4) win.open(effects);
             else if (vk == VK_F5) win.open(copy);
             else if (vk == VK_F7) win.open(states);
             else if (vk == VK_F8) win.open(warning);

@@ -17,6 +17,8 @@ int floor_div(int a, int b) {
     return a >= 0 ? a / b : -((b - 1 - a) / b);
 }
 
+constexpr UINT_PTR kTimerEffects = 0xFA05;
+
 } // namespace
 
 Window::~Window() {
@@ -87,9 +89,7 @@ bool Window::create(HINSTANCE hinst,
 }
 
 void Window::set_theme(const Theme& theme) {
-    bool font_changed = (theme.font_name != theme_.font_name || theme.font_size != theme_.font_size);
     theme_ = theme;
-    if (font_changed) canvas_.release();
     if (visible_) invalidate();
 }
 
@@ -111,6 +111,7 @@ void Window::set_bounds(int x, int y, int w, int h, bool show, bool activate) {
     win_h_ = h;
 
     if (geom_changed) {
+        if (show && !visible_) canvas_.switch_on();
         if (show) visible_ = true;
         UINT flags = 0;
         if (show) flags |= SWP_SHOWWINDOW;
@@ -191,6 +192,9 @@ POINT Window::cell_at(int x, int y) {
     CellSize c = cell();
     if (c.w <= 0 || c.h <= 0) return { -1, -1 };
     POINT o = origin();
+    POINT seen = canvas_.under_glass({ x, y });
+    x = seen.x;
+    y = seen.y;
     return { floor_div(x - o.x, c.w), floor_div(y - o.y, c.h) };
 }
 
@@ -279,6 +283,25 @@ void Window::hide() {
     mouse_ = kNoMouse;
 }
 
+void Window::switch_on() {
+    canvas_.switch_on();
+    if (visible_) invalidate();
+}
+
+void Window::break_glass(float x, float y) {
+    canvas_.break_glass(x, y);
+    if (visible_) invalidate();
+}
+
+// A timer runs only while the effects have something to show.
+void Window::animate() {
+    bool on = visible_ && !IsIconic(hwnd_) && canvas_.wants_frame();
+    if (on == animating_) return;
+    animating_ = on;
+    if (on) SetTimer(hwnd_, kTimerEffects, 16, nullptr);
+    else KillTimer(hwnd_, kTimerEffects);
+}
+
 void Window::activate() {
     if (!hwnd_ || !visible_) return;
     SetForegroundWindow(hwnd_);
@@ -356,6 +379,11 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         } else {
             KillTimer(hwnd_, kTimerMouseHold);
         }
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == kTimerEffects) {
+        if (visible_ && !IsIconic(hwnd_) && canvas_.wants_frame() && !canvas_.next_frame()) invalidate();
+        animate();
         return 0;
     }
     if (events_.on_message) {
@@ -538,13 +566,16 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
+            bool again = false;
             const Theme draw_theme = (mode_ == WindowMode::App && !focused_) ? theme_.dimmed() : theme_;
             if (canvas_.ensure_target(hwnd_, draw_theme, dpi_scale_) &&
                 canvas_.begin_draw(draw_theme.bg)) {
                 paint();
-                canvas_.end_draw();
+                again = !canvas_.end_draw();
             }
             EndPaint(hwnd_, &ps);
+            if (again) invalidate();
+            animate();
             return 0;
         }
 

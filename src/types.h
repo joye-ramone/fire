@@ -1,5 +1,6 @@
 #pragma once
 
+#include "farui/effects.h"
 #include "farui/hotkey.h"
 #include <cstdint>
 #include <optional>
@@ -176,6 +177,8 @@ struct AppConfig {
     bool         show_selected_icon = true;
     bool         always_on_top     = true;
     bool         enable_tab_prefixes = true;
+    bool         crt_effects       = false;
+    farui::Effects crt = farui::Effects::crt(); // how strong they are
     std::optional<bool> check_updates; // look for a new version once a day; not set: ask
     int          everything_max    = 200;
     int          everything_min_len = 2;

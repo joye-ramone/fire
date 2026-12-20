@@ -14,6 +14,8 @@ namespace {
 
 constexpr const wchar_t* kPresetKeys[4] = { L"far-black", L"far-navy", L"amber", L"green" };
 
+constexpr const wchar_t* kEffectsKey = L"crt_effects"; // in fire.ini
+
 // Of the controls
 enum Id {
     kPreset = 1, // and the next three
@@ -58,7 +60,7 @@ void SettingsDialog::open(HINSTANCE hinst,
     win_.show();
 }
 
-// Each shortcut letter (after the &) is used once.
+// Each shortcut letter (after the &) is used once. A label without one has none left.
 void SettingsDialog::build_form(const AppConfig& cfg) {
     form_ = {};
     farui::Form& f = form_;
@@ -127,14 +129,16 @@ void SettingsDialog::build_form(const AppConfig& cfg) {
         { L"&Always On Top",          L"always_on_top",       cfg.always_on_top },
         { L"&Quick Tab Prefixes",     L"enable_tab_prefixes", cfg.enable_tab_prefixes },
         { L"&Daily Update Check",     L"check_updates",       cfg.check_updates.value_or(false) },
+        { L"Old Monitor Effects",     kEffectsKey,            cfg.crt_effects },
     });
-    f.line(kRight, 10, kColumn, L"Layout");
-    f.label(kRight, 11, L"Width (px):");
-    number(kWidth, L"width", 60, 11, 13, cfg.width, 420, 1600, 40);
-    f.label(kRight, 12, L"Max Rows:");
-    number(kMaxRows, L"max_visible", 60, 12, 13, cfg.max_visible, 5, 30, 1);
-    f.label(kRight, 13, L"Detail Col:");
-    number(kDetailCol, L"detail_col", 60, 13, 13, cfg.detail_col, 100, 600, 20);
+    crt_ = cfg.crt;
+    f.line(kRight, 11, kColumn, L"Layout");
+    f.label(kRight, 12, L"Width (px):");
+    number(kWidth, L"width", 60, 12, 13, cfg.width, 420, 1600, 40);
+    f.label(kRight, 13, L"Max Rows:");
+    number(kMaxRows, L"max_visible", 60, 13, 13, cfg.max_visible, 5, 30, 1);
+    f.label(kRight, 14, L"Detail Col:");
+    number(kDetailCol, L"detail_col", 60, 14, 13, cfg.detail_col, 100, 600, 20);
 
     f.line(15);
     f.button(kSave, 16, L"Sa&ve", true);
@@ -218,18 +222,21 @@ void SettingsDialog::on_button(int id) {
     if (id == kEditIni && on_edit_ini_) on_edit_ini_();
 }
 
-// The window itself shows the theme and the font. While the font list is open, it is the font the
+// The window itself shows the theme, its effects and the font. While the font list is open, it is the font the
 // keys are on; leaving the list without a choice brings the old one back.
 void SettingsDialog::on_change(farui::Control& c) {
     if (c.kind == farui::Control::Kind::Radio) {
         auto preset = farui::Theme::from_preset(kPresetKeys[c.id - kPreset]);
         preset.font_name = theme_.font_name;
         preset.font_size = theme_.font_size;
+        preset.effects = theme_.effects;
         theme_ = preset;
     } else if (c.id == kFont) {
         theme_.font_name = c.list.items[c.list.current_item()];
     } else if (c.id == kFontSize) {
         theme_.font_size = static_cast<float>(c.value);
+    } else if (std::any_of(checks_.begin(), checks_.end(), [&](const auto& i) { return i.id == c.id && i.key == kEffectsKey; })) {
+        theme_.effects = c.checked ? crt_ : farui::Effects{};
     } else {
         return;
     }

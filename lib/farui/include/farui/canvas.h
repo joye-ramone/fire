@@ -9,9 +9,12 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace farui {
+
+class CrtScreen;
 
 // One character of a Screen, in pixels.
 struct CellSize {
@@ -26,11 +29,11 @@ struct IconPixels {
     std::vector<uint8_t> bgra; // premultiplied BGRA32
 };
 
-// Shows a Screen in a window with Direct2D and DirectWrite.
+// Shows a Screen in a window with Direct2D and DirectWrite, and the theme's effects with Direct3D.
 class Canvas {
 public:
-    Canvas() = default;
-    ~Canvas() { release(); }
+    Canvas();
+    ~Canvas();
     Canvas(const Canvas&) = delete;
     Canvas& operator=(const Canvas&) = delete;
 
@@ -40,7 +43,15 @@ public:
     void release();
 
     bool begin_draw(uint32_t clear_rgb);
-    void end_draw(); // automatically releases on D2DERR_RECREATE_TARGET
+    bool end_draw(); // false: nothing is shown as the device was lost, so draw again
+
+    // The moving effects. After end_draw and after each next_frame: whether there is more to see.
+    bool wants_frame() const;
+    bool next_frame(); // the same picture a moment later; false: as with end_draw
+    void switch_on() { switching_on_ = true; } // with the next picture
+    void break_glass(float x, float y); // the same; x and y are parts of the window
+
+    POINT under_glass(POINT px) const; // the pixel that the curved glass shows there
 
     // Cached solid color brush (returns reusable brush for any RGB hex)
     ID2D1SolidColorBrush* brush(uint32_t rgb, float alpha = 1.0f);
@@ -62,17 +73,36 @@ public:
     static D2D1_COLOR_F color_from_rgb(uint32_t rgb, float alpha = 1.0f);
 
 private:
+    void release_target(); // all but the effects
+    bool show_picture(bool changed);
+    void draw_burning_lines();
     bool draw_cell_shape(char32_t ch, int x, int y, uint32_t rgb);
 
     Microsoft::WRL::ComPtr<ID2D1Factory>          d2d_factory_;
     Microsoft::WRL::ComPtr<IDWriteFactory>        dwrite_factory_;
-    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
+    Microsoft::WRL::ComPtr<ID2D1RenderTarget>     rt_;
+    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> window_rt_; // the same, without effects
+    std::unique_ptr<CrtScreen>                    crt_;       // with effects, what rt_ draws on
     Microsoft::WRL::ComPtr<IDWriteTextFormat>     font_cells_; // made by cell_size()
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>  dyn_brush_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap>           icon_bmp_;
     uint64_t                                      icon_bmp_id_ = 0;
 
+    struct LineCell {
+        char32_t ch;
+        int      x, y;
+    };
+    std::vector<LineCell> burning_; // for the flames: the lines of the last screen, and where it starts
+    POINT                 origin_{};
+
     Theme    theme_;
+    bool     switching_on_ = false;
+    double   switched_on_ = -1.0; // when, in seconds; and so on
+    bool     breaking_ = false;
+    double   broken_ = -1.0;
+    POINTFLOAT hit_{ 0.7f, 0.36f };
+    double   last_frame_ = 0.0;
+    double   last_change_ = -100.0;
     float    dpi_scale_ = 1.0f;
     CellSize cell_{};
     float    cell_spacing_ = 0.0f; // between letters, so that each is cell_.w wide

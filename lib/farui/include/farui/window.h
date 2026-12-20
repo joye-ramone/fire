@@ -66,6 +66,8 @@ public:
     void activate(); // brings it to the front with the focus, when it is shown
     void invalidate();
     void close();    // destroys it
+    void switch_on(); // plays the theme's switch_on effect, as when it is shown
+    void break_glass(float x, float y); // the theme's cracks run from there; x and y are parts of the window
 
     // Call it before the window is shown. The parent gets the focus back when this window is hidden or
     // destroyed, and a Popup stays open until then. A parent that is not shown is no parent, and when
@@ -113,6 +115,7 @@ private:
     POINT   origin(); // of the screen: what is left of the last cells is divided between both sides
     void    paint();
     void    request_close();
+    void    animate();
     void    set_mouse(POINT at);
     void    leave_parent(bool give_focus);
     void    leave_children();
@@ -142,6 +145,7 @@ private:
     POINT last_mouse_{-1, -1};
     bool  tracking_mouse_ = false;
     bool  left_down_ = false;
+    bool  animating_ = false;
     POINT held_at_{};
 };
 

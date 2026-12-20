@@ -1,9 +1,34 @@
 #include "farui/canvas.h"
+#include "crt_screen.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace farui {
+
+namespace {
+
+double now_seconds() {
+    static const auto start = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+constexpr double kBreakSeconds = 0.3;
+
+// How long it takes until the afterglow has become a third.
+float afterglow_seconds(const Effects& e) {
+    return 0.05f + 0.35f * std::min(e.afterglow, 1.0f);
+}
+
+} // namespace
+
+Canvas::Canvas() = default;
+
+Canvas::~Canvas() {
+    release();
+}
 
 D2D1_COLOR_F Canvas::color_from_rgb(uint32_t rgb, float alpha) {
     return D2D1::ColorF(
@@ -34,6 +59,7 @@ bool Canvas::ensure_target(HWND hwnd, const Theme& theme, float dpi_scale) {
     if (!init_factories()) return false;
 
     bool need_recreate = !rt_ ||
+                         theme_.effects.any() != theme.effects.any() ||
                          theme_.font_name != theme.font_name ||
                          std::fabs(theme_.font_size - theme.font_size) > 0.01f ||
                          std::fabs(dpi_scale_ - dpi_scale) > 0.01f;
@@ -41,21 +67,33 @@ bool Canvas::ensure_target(HWND hwnd, const Theme& theme, float dpi_scale) {
     dpi_scale_ = dpi_scale;
 
     if (!need_recreate) return true;
-    release();
+    release_target();
 
     RECT rc{};
     GetClientRect(hwnd, &rc);
-    D2D1_SIZE_U size = D2D1::SizeU(
-        static_cast<UINT32>(std::max<LONG>(1, rc.right - rc.left)),
-        static_cast<UINT32>(std::max<LONG>(1, rc.bottom - rc.top)));
+    const int w = std::max<int>(1, rc.right - rc.left), h = std::max<int>(1, rc.bottom - rc.top);
 
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties();
     props.dpiX = 96.0f;
     props.dpiY = 96.0f;
 
-    if (FAILED(d2d_factory_->CreateHwndRenderTarget(
-            props, D2D1::HwndRenderTargetProperties(hwnd, size), rt_.GetAddressOf()))) {
-        return false;
+    if (!theme_.effects.any() || (crt_ && !crt_->resize(w, h))) crt_.reset();
+    if (theme_.effects.any() && !crt_) crt_ = CrtScreen::create(hwnd, w, h);
+    if (crt_) {
+        props.pixelFormat = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE);
+        auto picture = crt_->picture();
+        if (!picture || FAILED(d2d_factory_->CreateDxgiSurfaceRenderTarget(picture.Get(), props, rt_.GetAddressOf()))) {
+            crt_.reset();
+            props.pixelFormat = D2D1::PixelFormat();
+        }
+    }
+    if (!crt_) {
+        D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h));
+        if (FAILED(d2d_factory_->CreateHwndRenderTarget(
+                props, D2D1::HwndRenderTargetProperties(hwnd, size), window_rt_.GetAddressOf()))) {
+            return false;
+        }
+        rt_ = window_rt_;
     }
 
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
@@ -67,16 +105,24 @@ bool Canvas::ensure_target(HWND hwnd, const Theme& theme, float dpi_scale) {
 }
 
 void Canvas::resize(int width, int height) {
-    if (rt_ && width > 0 && height > 0) {
-        rt_->Resize(D2D1::SizeU(static_cast<UINT32>(width), static_cast<UINT32>(height)));
+    if (crt_) {
+        release_target(); // ensure_target makes the next one as large as the window is then
+    } else if (window_rt_ && width > 0 && height > 0) {
+        window_rt_->Resize(D2D1::SizeU(static_cast<UINT32>(width), static_cast<UINT32>(height)));
     }
 }
 
 void Canvas::release() {
+    release_target();
+    crt_.reset();
+}
+
+void Canvas::release_target() {
     icon_bmp_.Reset();
     icon_bmp_id_ = 0;
     dyn_brush_.Reset();
     font_cells_.Reset();
+    window_rt_.Reset();
     rt_.Reset();
 }
 
@@ -87,12 +133,92 @@ bool Canvas::begin_draw(uint32_t clear_rgb) {
     return true;
 }
 
-void Canvas::end_draw() {
-    if (!rt_) return;
+bool Canvas::end_draw() {
+    if (!rt_) return false;
     HRESULT hr = rt_->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET) {
-        release();
+    if (crt_ && SUCCEEDED(hr)) {
+        draw_burning_lines();
+        if (!show_picture(true)) hr = D2DERR_RECREATE_TARGET;
     }
+    if (hr != D2DERR_RECREATE_TARGET) return true;
+    release();
+    return false;
+}
+
+// The same shapes as on the picture, in white. Without them nothing burns.
+void Canvas::draw_burning_lines() {
+    if (theme_.effects.flames <= 0.0f) return;
+    auto surface = crt_->lines();
+    if (!surface) return;
+    auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                                              D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+    Microsoft::WRL::ComPtr<ID2D1RenderTarget>    target;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> white;
+    if (FAILED(d2d_factory_->CreateDxgiSurfaceRenderTarget(surface.Get(), props, target.GetAddressOf())) ||
+        FAILED(target->CreateSolidColorBrush(color_from_rgb(0xFFFFFF), white.GetAddressOf()))) {
+        return;
+    }
+    std::swap(rt_, target); // draw_cell_shape draws on rt_
+    std::swap(dyn_brush_, white);
+    rt_->BeginDraw();
+    rt_->Clear(color_from_rgb(0));
+    set_origin(origin_.x, origin_.y);
+    for (const LineCell& c : burning_) draw_cell_shape(c.ch, c.x * cell_.w, c.y * cell_.h, 0xFFFFFF);
+    rt_->EndDraw(); // a lost device is noticed when the picture is shown
+    std::swap(rt_, target);
+    std::swap(dyn_brush_, white);
+}
+
+bool Canvas::show_picture(bool changed) {
+    const Effects& e = theme_.effects;
+    const double now = now_seconds();
+    if (std::exchange(switching_on_, false) && e.switch_on > 0.0f) switched_on_ = now;
+    if (std::exchange(breaking_, false) && e.cracks > 0.0f) broken_ = now;
+    if (changed) last_change_ = now;
+    // What was on the screen starts to fade when it is gone, however long it has been there.
+    const double passed = std::min(now - std::exchange(last_frame_, now), 0.05);
+
+    Moment m;
+    m.time = static_cast<float>(std::fmod(now, 64.0));
+    m.fade = static_cast<float>(std::exp(-passed / afterglow_seconds(e)));
+    m.hit_x = hit_.x;
+    m.hit_y = hit_.y;
+    if (broken_ >= 0.0) {
+        m.broken = e.cracks > 0.0f ? static_cast<float>(std::min(1.0, (now - broken_) / kBreakSeconds)) : 1.0f;
+        if (m.broken >= 1.0f) broken_ = -1.0;
+    }
+    if (switched_on_ >= 0.0) {
+        m.power = e.switch_on > 0.0f ? static_cast<float>(std::min(1.0, (now - switched_on_) / std::min(e.switch_on, 1.0f))) : 1.0f;
+        if (m.power >= 1.0f) switched_on_ = -1.0;
+    }
+    crt_->draw(e, static_cast<float>(cell_.h) * 0.16f, static_cast<int>(std::lround(dpi_scale_ * 2.0f)),
+               static_cast<float>(cell_.h) * 1.5f, m);
+    return crt_->show();
+}
+
+void Canvas::break_glass(float x, float y) {
+    hit_ = { x, y };
+    breaking_ = true;
+}
+
+bool Canvas::wants_frame() const {
+    if (!crt_ || !rt_) return false;
+    const Effects& e = theme_.effects;
+    return e.moving() || switched_on_ >= 0.0 || broken_ >= 0.0 ||
+           (e.afterglow > 0.0f && last_frame_ - last_change_ < 5.0 * afterglow_seconds(e));
+}
+
+bool Canvas::next_frame() {
+    if (!crt_ || !rt_) return false;
+    if (show_picture(false)) return true;
+    release();
+    return false;
+}
+
+POINT Canvas::under_glass(POINT px) const {
+    if (!crt_ || !rt_) return px;
+    D2D1_SIZE_F size = rt_->GetSize();
+    return curved_px(px, static_cast<int>(size.width), static_cast<int>(size.height), theme_.effects.curve);
 }
 
 ID2D1SolidColorBrush* Canvas::brush(uint32_t rgb, float alpha) {

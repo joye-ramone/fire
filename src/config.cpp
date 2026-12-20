@@ -238,6 +238,11 @@ AppConfig load_config(const std::wstring& path) {
                 try { cfg.max_visible = std::clamp(std::stoi(val), 5, 30); } catch (...) {}
             } else if (lk == L"detail_col") {
                 try { cfg.detail_col = std::clamp(std::stoi(val), 100, 600); } catch (...) {}
+            } else if (lk == L"crt_effects") {
+                cfg.crt_effects = parse_bool(val, cfg.crt_effects);
+            } else if (lk == L"crt_scanlines" || lk == L"crt_glow" || lk == L"crt_corners") {
+                float& part = lk == L"crt_scanlines" ? cfg.crt.scanlines : lk == L"crt_glow" ? cfg.crt.glow : cfg.crt.corners;
+                try { part = static_cast<float>(std::clamp(std::stoi(val), 0, 100)) / 100.0f; } catch (...) {}
             } else if (lk == L"hotkey") {
                 farui::parse_hotkey(val, cfg.hotkey);
             } else if (lk == L"editor") {

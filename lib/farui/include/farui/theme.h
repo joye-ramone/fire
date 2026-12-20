@@ -1,5 +1,6 @@
 #pragma once
 
+#include "farui/effects.h"
 #include <cstdint>
 #include <cwctype>
 #include <string>
@@ -21,6 +22,7 @@ struct Theme {
     uint32_t     sel_fg      = 0xFFFFFF;
     uint32_t     match_fg    = 0xFFFF55;
     uint32_t     hint_fg     = 0xA8B8C8;
+    Effects      effects;    // without Direct3D there are none
 
     static Theme far_black() { return Theme{}; }
 

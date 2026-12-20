@@ -232,6 +232,7 @@ farui::Theme to_farui_theme(const AppConfig& cfg) {
     t.sel_fg      = cfg.theme.sel_fg;
     t.match_fg    = cfg.theme.match_fg;
     t.hint_fg     = cfg.theme.hint_fg;
+    if (cfg.crt_effects) t.effects = cfg.crt;
     return t;
 }
 

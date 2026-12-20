@@ -256,6 +256,18 @@ bool Canvas::draw_cell_shape(char32_t ch, int x, int y, uint32_t rgb) {
 void Canvas::draw_screen(const Screen& screen) {
     if (!rt_ || cell_size().w <= 0) return;
     const int w = cell_.w, h = cell_.h;
+    if (crt_ && theme_.effects.flames > 0.0f) {
+        D2D1_MATRIX_3X2_F at;
+        rt_->GetTransform(&at);
+        origin_ = { std::lround(at._31), std::lround(at._32) };
+        burning_.clear();
+        for (int y = 0; y < screen.rows(); ++y) {
+            for (int x = 0; x < screen.cols(); ++x) {
+                char32_t ch = screen.at(x, y).ch;
+                if (ch >= 0x2500 && ch <= 0x257F) burning_.push_back({ ch, x, y });
+            }
+        }
+    }
     auto area = [&](int x, int y, int cells) {
         return D2D1::RectF(static_cast<float>(x * w), static_cast<float>(y * h),
                            static_cast<float>((x + cells) * w), static_cast<float>((y + 1) * h));

@@ -3,6 +3,7 @@ option(FARUI_BUILD_EXAMPLES "Build standalone farui examples" OFF)
 add_library(farui STATIC
     src/app.cpp
     src/canvas.cpp
+    src/crt_screen.cpp
     src/window.cpp
     src/widgets.cpp
     src/clipboard.cpp
@@ -19,6 +20,26 @@ add_library(farui STATIC
     src/char_window.cpp
     src/farui.cpp
 )
+
+# The shaders become arrays in headers. fxc comes with the Windows SDK.
+find_program(FARUI_FXC fxc REQUIRED)
+set(FARUI_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY "${FARUI_SHADERS}")
+function(farui_shader header profile entry)
+    add_custom_command(OUTPUT "${FARUI_SHADERS}/${header}.h"
+        COMMAND "${FARUI_FXC}" /nologo /O3 /WX /Qstrip_debug /Qstrip_reflect /T ${profile} /E ${entry}
+                /Vn g_${header} /Fh "${FARUI_SHADERS}/${header}.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/crt.hlsl"
+        DEPENDS src/crt.hlsl
+        VERBATIM)
+    target_sources(farui PRIVATE "${FARUI_SHADERS}/${header}.h")
+endfunction()
+farui_shader(crt_corner vs_4_0 corner)
+farui_shader(crt_blur_across ps_4_0 blur_across)
+farui_shader(crt_blur_down ps_4_0 blur_down)
+farui_shader(crt_trail ps_4_0 trail)
+farui_shader(crt_burn ps_4_0 burn)
+farui_shader(crt_screen_ps ps_4_0 screen)
+target_include_directories(farui PRIVATE "${FARUI_SHADERS}")
 
 target_include_directories(farui PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
