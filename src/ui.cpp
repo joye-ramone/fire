@@ -381,10 +381,7 @@ bool LauncherWindow::create(HINSTANCE hinst, const std::wstring& config_path) {
         if (delta < 0) on_keydown(VK_DOWN, false, true);
         else if (delta > 0) on_keydown(VK_UP, false, true);
     };
-    cb.on_focus_lost = [this]() {
-        if (console_keep_fire_open_) return;
-        hide_popup();
-    };
+    cb.on_focus_lost = [this]() { hide_popup(); };
     cb.on_close = [this]() { hide_popup(); };
     cb.on_modal_click = [this](bool ok) {
         if (confirm_dialog_.open) close_modal(ok);
@@ -625,23 +622,14 @@ void LauncherWindow::open_config() {
 
 void LauncherWindow::open_settings_dialog() {
     if (settings_dlg_.is_open()) { // Fire can be behind it: do not lose what is set there
-        settings_dlg_.bring_to_front();
+        settings_dlg_.bring_to_front(win_.window());
         return;
     }
-    // Opened from Fire, it goes back to Fire. From the tray menu Fire may not be there.
-    if (is_visible()) console_keep_fire_open_ = true;
     settings_dlg_.open(
         hinst_, config_path_, config_, to_farui_theme(config_),
         [this]() { reload_all(); },
         [this]() { open_config(); },
-        [this]() {
-            console_keep_fire_open_ = false;
-            if (is_visible() && hwnd()) {
-                SetForegroundWindow(hwnd());
-                SetFocus(hwnd());
-                sync_view();
-            }
-        },
+        win_.window(),
         config_.always_on_top);
 }
 
@@ -2117,16 +2105,7 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
                     std::error_code ec;
                     if (sel && !sel->is_folder && !sel->target.empty() &&
                         std::filesystem::is_regular_file(sel->target, ec)) {
-                        console_keep_fire_open_ = true;
-                        viewer_win_.open(hinst_, to_farui_theme(config_), sel->target,
-                                         [this]() {
-                                             console_keep_fire_open_ = false;
-                                             if (is_visible() && hwnd()) {
-                                                 SetForegroundWindow(hwnd());
-                                                 SetFocus(hwnd());
-                                                 sync_view();
-                                             }
-                                         },
+                        viewer_win_.open(hinst_, to_farui_theme(config_), sel->target, win_.window(),
                                          config_.always_on_top);
                     }
                 }

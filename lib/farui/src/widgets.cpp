@@ -309,6 +309,10 @@ void draw_text_view(Screen& screen, const Theme& t, const Cells& area, const Tex
         uint32_t fg = found ? t.sel_fg : (view.color ? view.color(line) : t.item_fg);
         std::wstring_view rest = line;
         bool first = true;
+        for (int skip = i == 0 && view.wrap ? view.skip_rows : 0; skip > 0 && !rest.empty(); --skip) {
+            rest.remove_prefix(text_index_at_cell(rest, std::max(2, room)));
+            first = false;
+        }
         do {
             screen.fill({ area.x, y, area.w, 1 }, U' ', fg, bg);
             if (first && view.number_w > 0) {

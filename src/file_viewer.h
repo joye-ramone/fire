@@ -1,9 +1,9 @@
 #pragma once
 
+#include "farui/text_viewer.h"
 #include "farui/widgets.h"
 #include "farui/window.h"
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -23,7 +23,7 @@ public:
     void open(HINSTANCE hinst,
               const farui::Theme& theme,
               const std::wstring& file_path,
-              std::function<void()> on_close = nullptr,
+              farui::Window* parent = nullptr, // gets the focus back
               bool topmost = false);
     // Docked non-activating Far Ctrl+Q Quick View side panel synced with Fire selection
     void open_side_panel(HINSTANCE hinst,
@@ -58,36 +58,23 @@ private:
     void start_load();
     void draw(farui::Screen& screen, const farui::Theme& t);
     void paint_image(farui::Canvas& cv);
-    void on_scroll(int top) { scroll_top_ = top; win_.invalidate(); }
     void on_keydown(WPARAM vk);
-    void on_char(wchar_t ch);
-    void jump_find_match(int dir);
-    void copy_all_text();
+    bool shows_image() const;
+    void attach_text(farui::WindowEvents& ev);
 
     farui::Window win_;
     farui::Theme  theme_;
     bool          created_ = false;
-    farui::Cells  close_area_{};
     farui::Cells  image_area_{}; // empty when no image is shown
-    POINT         mouse_ = farui::kNoMouse;
-    std::function<void()> on_close_;
 
     std::wstring file_path_;
     std::wstring file_name_;
     std::shared_ptr<SharedState> state_;
 
-    int   scroll_top_ = 0;
-    farui::ScrollBar scroll_bar_{};
-    int   last_view_lines_ = 24;
+    farui::TextViewer text_;
     bool  show_line_nums_ = true;
-    bool  wrap_lines_ = false;
     bool  force_hex_ = false;
     float img_zoom_ = 1.0f;
-    bool  find_open_ = false;
-    std::wstring find_query_;
-    int   find_match_line_ = -1;
-    std::wstring toast_;
-    std::chrono::steady_clock::time_point toast_until_{};
 };
 
 } // namespace fire

@@ -21,8 +21,9 @@ bool CharWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar_
         std::wstring line = L" " + std::to_wstring(cols()) + L"\u00D7" + std::to_wstring(rows()) + L" cells of " +
                             std::to_wstring(cell_.w) + L"\u00D7" + std::to_wstring(cell_.h) + L" px  Font " +
                             std::to_wstring(shown_font_size()) + L"  ";
-        line += mouse_at_.x < 0 ? std::wstring(L"Mouse - ")
-                                : L"Mouse " + std::to_wstring(mouse_at_.x) + L"," + std::to_wstring(mouse_at_.y) + L" ";
+        POINT mouse = win_.mouse();
+        line += mouse.x < 0 ? std::wstring(L"Mouse - ")
+                            : L"Mouse " + std::to_wstring(mouse.x) + L"," + std::to_wstring(mouse.y) + L" ";
         screen.fill({ 1, rows() - 1, cols() - 2, 1 }, U' ', t.item_fg, t.bg);
         screen.put(1, rows() - 1, line, t.match_fg, t.bg, cols() - 2);
     };
@@ -32,11 +33,6 @@ bool CharWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar_
     ev.on_keydown = [this](WPARAM vk, bool alt, bool repeat) {
         show_cursor();
         char_for_form_ = false;
-        auto close_window = [this] { if (on_close) on_close(); else win_.close(); };
-        if (alt && vk == VK_F4) {
-            if (!repeat) close_window();
-            return;
-        }
         if (on_key && on_key(vk, alt, repeat)) return;
         bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         // AltGr is Ctrl with Alt: it types characters, and is neither of them.
@@ -56,13 +52,11 @@ bool CharWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar_
         refresh();
     };
     ev.on_mouse_move = [this](int x, int y) {
-        mouse_at_ = { x, y };
         if (!top()) return;
         top()->move(x, y, win_.is_mouse_down());
         refresh();
     };
     ev.on_mouse_leave = [this]() {
-        mouse_at_ = { -1, -1 };
         if (top() && !win_.is_mouse_down()) top()->move(-1, -1, false);
         refresh();
     };
@@ -78,6 +72,7 @@ bool CharWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar_
         if (top()) top()->wheel(delta);
         refresh();
     };
+    ev.on_close = [this]() { if (on_close) on_close(); else win_.close(); };
     ev.on_destroy = [this]() { if (on_destroy) on_destroy(); };
     ev.on_message = [this](UINT msg, WPARAM wp, LPARAM, LRESULT& out) {
         switch (msg) {
@@ -90,11 +85,6 @@ bool CharWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar_
             case WM_ACTIVATE:
                 if (LOWORD(wp) == WA_INACTIVE && top()) top()->focus_lost();
                 return false;
-            case WM_CLOSE:
-                if (!on_close) return false;
-                on_close();
-                out = 0;
-                return true;
             case WM_DPICHANGED:
                 win_.set_dpi(LOWORD(wp));
                 if (shown_) fit();
@@ -121,15 +111,8 @@ void CharWindow::show() {
 void CharWindow::hide() {
     if (top()) top()->focus_lost();
     shown_ = false;
-    mouse_at_ = { -1, -1 };
     if (win_.hwnd()) KillTimer(win_.hwnd(), kTimerCursor);
     win_.hide();
-}
-
-void CharWindow::bring_to_front() {
-    if (!is_visible()) return;
-    SetForegroundWindow(win_.hwnd());
-    SetFocus(win_.hwnd());
 }
 
 void CharWindow::show_cursor() {

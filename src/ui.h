@@ -258,7 +258,6 @@ private:
     FileViewerWindow   quick_view_;
     bool               quick_view_open_ = false;
     std::wstring       pending_qv_path_;
-    bool               console_keep_fire_open_ = false;
 };
 
 // Shared UI helpers used by ui.cpp and ui_actions.cpp

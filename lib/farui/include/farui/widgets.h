@@ -118,6 +118,7 @@ void  draw_hotkeys_list(Screen& screen, const Theme& t, const Cells& area, const
 struct TextView {
     std::span<const std::wstring> lines{}; // from the first visible one
     int  first = 0;      // its index in the whole text
+    int  skip_rows = 0;  // of that line, when it is wrapped
     int  found = -1;     // the index of the line to mark
     int  number_w = 0;   // the columns for line numbers, 0 = none
     bool wrap = false;

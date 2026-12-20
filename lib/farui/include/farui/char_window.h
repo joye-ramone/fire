@@ -19,7 +19,9 @@ public:
     void hide();
     void close() { win_.close(); } // destroys it
     bool is_visible() const { return win_.is_visible(); }
-    void bring_to_front();
+    void bring_to_front() { win_.activate(); }
+    Window* window() { return &win_; } // the parent of windows opened from it
+    void set_parent(Window* parent) { win_.set_parent(parent); } // before show(), see Window
     void set_topmost(bool topmost) { win_.set_topmost(topmost); }
 
     // The colors, and the font that is wanted.
@@ -60,7 +62,6 @@ private:
     bool               shown_ = false;
     bool               cursor_on_ = true;
     bool               grid_ = false;
-    POINT              mouse_at_{ -1, -1 };
     bool               char_for_form_ = false; // the last key's character
     Window             win_; // last: its messages need the rest until it is destroyed
 };

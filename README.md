@@ -20,7 +20,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 ## Architecture
 
-- **`lib/farui/`** — Standalone reusable Far Manager–style text UI library for Win32 + Direct2D/DirectWrite. Every window is a `Screen` of characters, as in a console, and is as large as its columns and rows; only images are drawn in pixels. `Window` (`Popup` / `SidePanel` / resizable `App`), `CharWindow` (a window sized by its content), `Form` (dialogs: check boxes, radio buttons, fields, lists, buttons), `TextEdit`, `DropList`, `ScrollBar`, `TabBar`, `ListView`, `TableView`, `TextView`, `KeyValueList`, `StatusBar`, `ModalDialog`, `PopupWindow`, `Theme`. Zero external dependencies.
+- **`lib/farui/`** — Standalone reusable Far Manager–style text UI library for Win32 + Direct2D/DirectWrite. Every window is a `Screen` of characters, as in a console, and is as large as its columns and rows; only images are drawn in pixels. `Window` (`Popup` / `SidePanel` / resizable `App`), `CharWindow` (a window sized by its content), `Form` (dialogs: check boxes, radio buttons, fields, lists, buttons), `TextEdit`, `DropList`, `ScrollBar`, `TabBar`, `ListView`, `TableView`, `TextViewer` (scrolling, wrapping, finding, copying), `KeyValueList`, `StatusBar`, `ModalDialog`, `PopupWindow`, `Theme`. Zero external dependencies.
 - **`src/`** — Fire launcher engine: config, multi-word + 1-typo fuzzy matcher, persistent frecency & clipboard history, async non-blocking sources, Core Audio controls, Window Tiling, calculator/converter, and Win32 execution.
 - **`third_party/ghupdate`** — Finds, downloads and installs a release from GitHub (unmodified, MIT licence).
 

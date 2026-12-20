@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <thread>
+#include <utility>
 
 namespace fire {
 
@@ -70,8 +71,10 @@ void ConsoleWindow::open(HINSTANCE hinst,
                          const std::wstring& title,
                          const std::wstring& command_line,
                          const std::wstring& workdir,
-                         std::function<void()> on_close,
-                         bool topmost) {
+                         farui::Window* parent,
+                         bool topmost,
+                         std::function<void()> on_close) {
+    if (auto cb = std::exchange(on_close_, nullptr)) cb(); // what it has shown until now ends here
     theme_ = theme;
     title_ = title;
     command_line_ = command_line;
@@ -82,37 +85,9 @@ void ConsoleWindow::open(HINSTANCE hinst,
         farui::WindowEvents ev;
         ev.on_draw = [this](farui::Screen& screen, const farui::Theme& t) { draw(screen, t); };
         ev.on_keydown = [this](WPARAM vk, bool, bool) { on_keydown(vk); };
-        ev.on_char = [this](wchar_t ch) { on_char(ch); };
-        ev.on_mouse_leave = [this]() { mouse_ = farui::kNoMouse; win_.invalidate(); };
-        ev.on_mouse_move = [this](int x, int y) { mouse_ = { x, y }; win_.invalidate(); };
-        ev.on_mouse_down = [this](int x, int y, bool right, bool) {
-            if (!right && close_area_.contains(x, y)) close();
-        };
-        ev.on_wheel = [this](int delta) {
-            int step = 3;
-            int total = 0;
-            {
-                std::lock_guard<std::mutex> lock(state_->mtx);
-                total = static_cast<int>(state_->lines.size()) + (state_->partial_line.empty() ? 0 : 1);
-            }
-            int max_scroll = std::max(0, total - last_view_lines_);
-            if (delta < 0) {
-                scroll_top_ = std::min(max_scroll, scroll_top_ + step);
-                if (scroll_top_ >= max_scroll) auto_scroll_ = true;
-            } else if (delta > 0) {
-                scroll_top_ = std::max(0, scroll_top_ - step);
-                auto_scroll_ = false;
-            }
-            win_.invalidate();
-        };
+        ev.on_close = [this]() { close(); };
         ev.on_message = [this](UINT msg, WPARAM wp, LPARAM, LRESULT& out) {
-            if (msg == WM_CLOSE) { close(); out = 0; return true; }
             if (msg == kMsgConsoleUpdate) {
-                if (auto_scroll_) {
-                    std::lock_guard<std::mutex> lock(state_->mtx);
-                    int total = static_cast<int>(state_->lines.size()) + (state_->partial_line.empty() ? 0 : 1);
-                    scroll_top_ = std::max(0, total - last_view_lines_);
-                }
                 win_.invalidate();
                 out = 0;
                 return true;
@@ -135,10 +110,23 @@ void ConsoleWindow::open(HINSTANCE hinst,
             return false;
         };
 
-        farui::add_scrollbar_mouse(win_, ev, scroll_bar_, [this](int top) {
-            scroll_top_ = top;
-            auto_scroll_ = top >= scroll_bar_.total - scroll_bar_.visible; // at the end, it follows the output
-            win_.invalidate();
+        text_.follows = true;
+        text_.line_color = [](const std::wstring& line, const farui::Theme& t) {
+            bool bad = line.rfind(L"[Error]", 0) == 0 || line.rfind(L"^C", 0) == 0;
+            return bad ? 0xFF6666u : t.item_fg;
+        };
+        text_.attach(win_, ev, [this](const farui::TextViewer::Read& read) {
+            std::lock_guard<std::mutex> lock(state_->mtx);
+            auto& lines = state_->lines;
+            auto& partial = state_->partial_line;
+            if (partial.empty()) {
+                read(lines);
+                return;
+            }
+            lines.push_back(std::move(partial)); // for now: it is not at its end yet
+            read(lines);
+            partial = std::move(lines.back());
+            lines.pop_back();
         });
 
         if (!win_.create(hinst, L"FireConsoleWindowClass", L"Fire Console",
@@ -150,14 +138,13 @@ void ConsoleWindow::open(HINSTANCE hinst,
 
     win_.set_theme(theme_);
     win_.set_topmost(topmost);
+    win_.set_parent(parent);
     win_.move_to_cursor_monitor();
     float s = win_.dpi_scale();
     SIZE size = win_.whole_cells(saved_w_ > 0 ? saved_w_ : static_cast<int>(std::round(1160.0f * s)),
                                  saved_h_ > 0 ? saved_h_ : static_cast<int>(std::round(700.0f * s)));
     win_.show_centered(size.cx, size.cy, 0.08f);
-    find_open_ = false;
-    find_query_.clear();
-    find_match_line_ = -1;
+    text_.reset();
     start_process();
 }
 
@@ -169,9 +156,7 @@ void ConsoleWindow::close() {
     }
     stop_process();
     win_.hide();
-    auto cb = std::move(on_close_);
-    on_close_ = nullptr;
-    if (cb) cb();
+    if (auto cb = std::exchange(on_close_, nullptr)) cb();
 }
 
 void ConsoleWindow::stop_process() {
@@ -211,9 +196,7 @@ void ConsoleWindow::start_process() {
         state_->elapsed_sec = 0.0;
         state_->start_time = std::chrono::steady_clock::now();
     }
-    scroll_top_ = 0;
-    auto_scroll_ = true;
-    toast_.clear();
+    text_.to_start();
 
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
@@ -374,238 +357,44 @@ void ConsoleWindow::on_process_done(SharedState& st, uint64_t gen, uint32_t exit
     if (job) CloseHandle(job);
 }
 
-void ConsoleWindow::copy_all_output() {
-    std::wstring all;
-    {
-        std::lock_guard<std::mutex> lock(state_->mtx);
-        for (const auto& ln : state_->lines) {
-            all.append(ln);
-            all.append(L"\r\n");
-        }
-        if (!state_->partial_line.empty()) all.append(state_->partial_line);
-    }
-    if (all.empty()) return;
-
-    if (OpenClipboard(win_.hwnd())) {
-        EmptyClipboard();
-        size_t bytes = (all.size() + 1) * sizeof(wchar_t);
-        HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (hmem) {
-            void* dst = GlobalLock(hmem);
-            if (dst) {
-                memcpy(dst, all.c_str(), bytes);
-                GlobalUnlock(hmem);
-                if (!SetClipboardData(CF_UNICODETEXT, hmem)) {
-                    GlobalFree(hmem);
-                }
-            } else {
-                GlobalFree(hmem);
-            }
-        }
-        CloseClipboard();
-        toast_ = L"Copied to clipboard";
-        toast_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
-        win_.invalidate();
-    }
-}
-
-void ConsoleWindow::on_char(wchar_t ch) {
-    if (!find_open_) return;
-    if (ch >= 32 && ch != 127) {
-        find_query_.push_back(ch);
-        jump_find_match(0);
-        win_.invalidate();
-    }
-}
-
-void ConsoleWindow::jump_find_match(int dir) {
-    if (find_query_.empty()) {
-        find_match_line_ = -1;
-        return;
-    }
-    std::wstring qlo = find_query_;
-    for (auto& c : qlo) c = static_cast<wchar_t>(towlower(c));
-
-    std::lock_guard<std::mutex> lock(state_->mtx);
-    int n = static_cast<int>(state_->lines.size());
-    if (n == 0) { find_match_line_ = -1; return; }
-
-    auto matches_at = [&](int idx) -> bool {
-        const auto& ln = state_->lines[idx];
-        if (ln.size() < qlo.size()) return false;
-        std::wstring lo = ln;
-        for (auto& c : lo) c = static_cast<wchar_t>(towlower(c));
-        return lo.find(qlo) != std::wstring::npos;
-    };
-
-    int start = (find_match_line_ < 0 || find_match_line_ >= n) ? 0 : find_match_line_;
-    if (dir > 0) start = (start + 1) % n;
-    else if (dir < 0) start = (start - 1 + n) % n;
-
-    for (int step = 0; step < n; ++step) {
-        int idx = (dir < 0) ? ((start - step + n) % n) : ((start + step) % n);
-        if (matches_at(idx)) {
-            find_match_line_ = idx;
-            auto_scroll_ = false;
-            scroll_top_ = std::max(0, idx - last_view_lines_ / 3);
-            return;
-        }
-    }
-    find_match_line_ = -1;
-}
-
 void ConsoleWindow::on_keydown(WPARAM vk) {
     bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
-    if (ctrl && vk == 'F') {
-        find_open_ = !find_open_;
-        if (!find_open_) find_match_line_ = -1;
-        win_.invalidate();
-        return;
-    }
-
-    if (find_open_) {
-        if (vk == VK_ESCAPE) {
-            find_open_ = false;
-            find_match_line_ = -1;
-            win_.invalidate();
-            return;
-        }
-        if (vk == VK_BACK) {
-            if (!find_query_.empty()) {
-                find_query_.pop_back();
-                jump_find_match(0);
-                win_.invalidate();
-            }
-            return;
-        }
-        if (vk == VK_RETURN || vk == VK_F3) {
-            jump_find_match(shift ? -1 : 1);
-            win_.invalidate();
-            return;
-        }
-        return;
-    }
-
-    if (vk == VK_ESCAPE) {
-        close();
-        return;
-    }
-
-    if (vk == VK_F3 && !find_query_.empty()) {
-        jump_find_match(shift ? -1 : 1);
-        win_.invalidate();
-        return;
-    }
-
-    if (!ctrl && vk == 'W') {
-        wrap_lines_ = !wrap_lines_;
-        toast_ = wrap_lines_ ? L"Wrap: ON" : L"Wrap: OFF";
-        toast_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
-        win_.invalidate();
-        return;
-    }
-
-    if (ctrl && vk == 'C') {
+    if (ctrl && !shift && vk == 'C' && !text_.finding()) { // stops what is running, otherwise it copies
         bool is_running = false;
         {
             std::lock_guard<std::mutex> lock(state_->mtx);
             is_running = state_->running;
         }
-        if (is_running && !shift) {
+        if (is_running) {
             stop_process();
             {
                 std::lock_guard<std::mutex> lock(state_->mtx);
                 state_->lines.push_back(L"^C  [Stopped by user]");
             }
             win_.invalidate();
-        } else {
-            copy_all_output();
+            return;
         }
-        return;
     }
-
-    if (vk == VK_F5 || (!ctrl && vk == 'R')) {
-        start_process();
-        return;
-    }
-
-    int total = 0;
-    {
-        std::lock_guard<std::mutex> lock(state_->mtx);
-        total = static_cast<int>(state_->lines.size()) + (state_->partial_line.empty() ? 0 : 1);
-    }
-    int max_scroll = std::max(0, total - last_view_lines_);
-
-    switch (vk) {
-        case VK_UP:
-            scroll_top_ = std::max(0, scroll_top_ - 1);
-            auto_scroll_ = false;
-            win_.invalidate();
-            break;
-        case VK_DOWN:
-            scroll_top_ = std::min(max_scroll, scroll_top_ + 1);
-            if (scroll_top_ >= max_scroll) auto_scroll_ = true;
-            win_.invalidate();
-            break;
-        case VK_PRIOR:
-            scroll_top_ = std::max(0, scroll_top_ - last_view_lines_);
-            auto_scroll_ = false;
-            win_.invalidate();
-            break;
-        case VK_NEXT:
-            scroll_top_ = std::min(max_scroll, scroll_top_ + last_view_lines_);
-            if (scroll_top_ >= max_scroll) auto_scroll_ = true;
-            win_.invalidate();
-            break;
-        case VK_HOME:
-            scroll_top_ = 0;
-            auto_scroll_ = false;
-            win_.invalidate();
-            break;
-        case VK_END:
-            scroll_top_ = max_scroll;
-            auto_scroll_ = true;
-            win_.invalidate();
-            break;
-    }
+    if (text_.key(vk)) return;
+    if (vk == VK_ESCAPE) close();
+    else if (vk == VK_F5 || (!ctrl && vk == 'R')) start_process();
 }
 
-// The rows: frame, the command, line, the output, what is searched for, frame.
 void ConsoleWindow::draw(farui::Screen& screen, const farui::Theme& t) {
-    const farui::Cells all{ 0, 0, screen.cols(), screen.rows() };
-    const farui::Cells text{ 2, 3, all.w - 4, std::max(1, all.h - 4 - (find_open_ ? 1 : 0)) };
-    const int vis = last_view_lines_ = text.h;
-
     bool is_running = false;
     bool stopped = false;
+    bool empty = false;
     uint32_t code = 0;
     double secs = 0.0;
-    int total = 0;
-    std::vector<std::wstring> vis_lines;
-
     {
         std::lock_guard<std::mutex> lock(state_->mtx);
         is_running = state_->running;
         stopped = state_->stopped_by_user;
+        empty = state_->lines.empty() && state_->partial_line.empty();
         code = state_->exit_code;
         secs = state_->elapsed_sec;
-
-        int full_cnt = static_cast<int>(state_->lines.size());
-        bool has_partial = !state_->partial_line.empty();
-        total = full_cnt + (has_partial ? 1 : 0);
-        int max_scroll = std::max(0, total - vis);
-        if (auto_scroll_) scroll_top_ = max_scroll;
-        else scroll_top_ = std::clamp(scroll_top_, 0, max_scroll);
-
-        vis_lines.reserve(static_cast<size_t>(vis));
-        for (int i = 0; i < vis; ++i) {
-            int idx = scroll_top_ + i;
-            if (idx >= total) break;
-            if (idx < full_cnt) vis_lines.push_back(state_->lines[idx]);
-            else vis_lines.push_back(state_->partial_line);
-        }
     }
 
     wchar_t time_buf[32]{};
@@ -625,25 +414,12 @@ void ConsoleWindow::draw(farui::Screen& screen, const farui::Theme& t) {
         ? L" Ctrl+C:Stop  Ctrl+F:Find  W:Wrap  F5/R:Re-run  Esc:Close "
         : L" Ctrl+C:Copy  Ctrl+F:Find  W:Wrap  F5/R:Re-run  Esc:Close ";
 
-    close_area_ = draw_frame(screen, t, all, { .title = box_title, .hints = hints, .close = true, .mouse = mouse_ });
-    std::wstring command = workdir_ + L"> " + command_line_;
-    bool toast = !toast_.empty() && std::chrono::steady_clock::now() < toast_until_;
-    draw_header_line(screen, t, { 1, 1, all.w - 2, 1 }, command, toast ? toast_ : std::wstring());
-    draw_separator(screen, t, all, 2);
-
-    if (total == 0) {
-        put_aligned(screen, { text.x, text.y + text.h / 2, text.w, 1 }, is_running ? L"Running..." : L"(no output)",
-                    farui::Align::Center, t.item_dim_fg, t.bg);
-    } else {
-        draw_text_view(screen, t, text, {
-            .lines = vis_lines, .first = scroll_top_, .found = find_match_line_, .wrap = wrap_lines_,
-            .color = [&t](const std::wstring& line) {
-                bool bad = line.rfind(L"[Error]", 0) == 0 || line.rfind(L"^C", 0) == 0;
-                return bad ? 0xFF6666u : t.item_fg;
-            } });
-    }
-    if (find_open_) draw_find_line(screen, t, { 1, text.bottom(), all.w - 2, 1 }, find_query_, find_match_line_);
-    scroll_bar_ = draw_scroll_bar(screen, t, { all.w - 1, text.y, 1, text.h }, total, vis, scroll_top_);
+    win_.draw_frame(screen, t, { .title = box_title, .hints = hints, .close = true });
+    text_.draw(screen, t, workdir_ + L"> " + command_line_);
+    if (!empty) return;
+    const farui::Cells& area = text_.text_area();
+    put_aligned(screen, { area.x, area.y + area.h / 2, area.w, 1 }, is_running ? L"Running..." : L"(no output)",
+                farui::Align::Center, t.item_dim_fg, t.bg);
 }
 
 } // namespace fire

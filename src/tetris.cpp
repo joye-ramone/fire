@@ -83,18 +83,9 @@ void TetrisWindow::open(HINSTANCE hinst, const farui::Theme& theme) {
     if (!created_) {
         farui::WindowEvents ev;
         ev.on_draw = [this](farui::Screen& screen, const farui::Theme& t) { draw(screen, t); };
-        ev.on_keydown = [this](WPARAM vk, bool is_sys, bool) { on_keydown(vk, is_sys); };
-        ev.on_mouse_leave = [this]() { mouse_ = farui::kNoMouse; win_.invalidate(); };
-        ev.on_mouse_move = [this](int x, int y) { mouse_ = { x, y }; win_.invalidate(); };
-        ev.on_mouse_down = [this](int x, int y, bool right, bool) {
-            if (!right && close_area_.contains(x, y)) close();
-        };
+        ev.on_keydown = [this](WPARAM vk, bool, bool) { on_keydown(vk); };
+        ev.on_close = [this]() { close(); };
         ev.on_message = [this](UINT msg, WPARAM wp, LPARAM, LRESULT& out) {
-            if (msg == WM_CLOSE) {
-                close();
-                out = 0;
-                return true;
-            }
             if (msg == WM_TIMER && wp == kTimerTetrisTick) {
                 if (!paused_ && !game_over_) {
                     step_down();
@@ -241,8 +232,8 @@ void TetrisWindow::update_timer() {
     SetTimer(win_.hwnd(), kTimerTetrisTick, ms, nullptr);
 }
 
-void TetrisWindow::on_keydown(WPARAM vk, bool is_syskey) {
-    if (vk == VK_ESCAPE || (is_syskey && vk == VK_F4)) { close(); return; }
+void TetrisWindow::on_keydown(WPARAM vk) {
+    if (vk == VK_ESCAPE) { close(); return; }
     if (vk == 'R') { reset_game(); update_timer(); win_.invalidate(); return; }
     if (vk == 'P' && !game_over_) { paused_ = !paused_; update_timer(); win_.invalidate(); return; }
     if (paused_ || game_over_) return;
@@ -273,9 +264,8 @@ void TetrisWindow::on_keydown(WPARAM vk, bool is_syskey) {
 }
 
 void TetrisWindow::draw(farui::Screen& screen, const farui::Theme& t) {
-    const farui::Cells all{ 0, 0, screen.cols(), screen.rows() };
-    close_area_ = draw_frame(screen, t, all, { .title = L"FIRE TETRIS", .hints = L"Space:Drop  P:Pause  R:Restart  Esc:Quit",
-                                               .close = true, .mouse = mouse_ });
+    win_.draw_frame(screen, t, { .title = L"FIRE TETRIS", .hints = L"Space:Drop  P:Pause  R:Restart  Esc:Quit",
+                                 .close = true });
 
     // --- Left: 10x20 Playfield ---
     const farui::Cells field{ kFieldX, kFieldY, kCols * 2 + 2, kRows + 2 };

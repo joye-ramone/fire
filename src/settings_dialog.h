@@ -13,7 +13,6 @@ namespace fire {
 class SettingsDialog {
 public:
     SettingsDialog() = default;
-    ~SettingsDialog() { on_closed_ = nullptr; close(); }
 
     void open(HINSTANCE hinst,
               const std::wstring& config_path,
@@ -21,9 +20,12 @@ public:
               const farui::Theme& theme,
               std::function<void()> on_saved,
               std::function<void()> on_edit_ini,
-              std::function<void()> on_closed = nullptr, // however it was closed, before the other two
+              farui::Window* parent = nullptr, // gets the focus back, before the other two are called
               bool topmost = false);
-    void bring_to_front() { win_.bring_to_front(); }
+    void bring_to_front(farui::Window* parent) {
+        win_.set_parent(parent);
+        win_.bring_to_front();
+    }
     void close();
     bool is_open() const { return win_.is_visible(); }
 
@@ -48,7 +50,6 @@ private:
     std::wstring          config_path_;
     std::function<void()> on_saved_;
     std::function<void()> on_edit_ini_;
-    std::function<void()> on_closed_;
     bool                  created_ = false;
 
     // What was there when it was opened: only what is changed is saved.

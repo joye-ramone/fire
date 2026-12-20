@@ -36,12 +36,10 @@ private:
     void hard_drop();
     void update_timer();
     void draw(farui::Screen& screen, const farui::Theme& t);
-    void on_keydown(WPARAM vk, bool is_syskey);
+    void on_keydown(WPARAM vk);
 
     farui::Window win_;
     farui::Theme  theme_;
-    farui::Cells  close_area_{};
-    POINT         mouse_ = farui::kNoMouse;
     bool          created_ = false;
 
     uint32_t board_[kRows][kCols]{};

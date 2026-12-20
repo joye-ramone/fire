@@ -4,6 +4,7 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace farui {
 
@@ -19,6 +20,8 @@ int floor_div(int a, int b) {
 } // namespace
 
 Window::~Window() {
+    leave_children();
+    leave_parent(false);
     canvas_.release();
     if (hwnd_ && IsWindow(hwnd_)) {
         DestroyWindow(hwnd_);
@@ -138,6 +141,7 @@ void Window::show_centered(int width, int height, float top_ratio) {
     int y = mi.rcWork.top + static_cast<int>(mon_h * top_ratio);
 
     last_mouse_ = {-1, -1};
+    mouse_ = kNoMouse;
     tracking_mouse_ = false;
     set_bounds(x, y, width, height, true, mode_ != WindowMode::SidePanel);
 
@@ -254,8 +258,55 @@ RECT Window::work_area_at(HWND hwnd) {
 }
 
 void Window::hide() {
+    leave_children();
+    leave_parent(visible_); // while this window has the focus, it can give it away
     if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
+    mouse_ = kNoMouse;
+}
+
+void Window::activate() {
+    if (!hwnd_ || !visible_) return;
+    SetForegroundWindow(hwnd_);
+    SetFocus(hwnd_);
+}
+
+void Window::set_parent(Window* parent) {
+    if (parent && !parent->visible_) parent = nullptr;
+    if (parent == parent_) return;
+    leave_parent(false);
+    parent_ = parent;
+    if (parent_) parent_->children_.push_back(this);
+}
+
+void Window::leave_parent(bool give_focus) {
+    Window* parent = std::exchange(parent_, nullptr);
+    if (!parent) return;
+    if (give_focus) parent->activate();
+    std::erase(parent->children_, this); // only now: until it has the focus, it stays open for this child
+}
+
+void Window::leave_children() {
+    for (Window* child : children_) child->parent_ = nullptr;
+    children_.clear();
+}
+
+void Window::draw_frame(Screen& screen, const Theme& t, FrameText text, bool can_close) {
+    text.mouse = can_close ? mouse_ : kNoMouse;
+    Cells cross = farui::draw_frame(screen, t, { 0, 0, screen.cols(), screen.rows() }, text);
+    close_area_ = can_close ? cross : Cells{};
+}
+
+void Window::request_close() {
+    if (events_.on_close) events_.on_close();
+    else if (mode_ == WindowMode::App) close();
+    else hide();
+}
+
+void Window::set_mouse(POINT at) {
+    bool was = close_area_.contains(mouse_.x, mouse_.y);
+    mouse_ = at;
+    if (close_area_.contains(at.x, at.y) != was) invalidate();
 }
 
 void Window::invalidate() {
@@ -376,7 +427,7 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ACTIVATE:
             focused_ = (LOWORD(wp) != WA_INACTIVE);
             if (LOWORD(wp) == WA_INACTIVE && visible_ && mode_ == WindowMode::Popup) {
-                if (events_.on_focus_lost) events_.on_focus_lost();
+                if (children_.empty() && events_.on_focus_lost) events_.on_focus_lost();
             } else if (mode_ == WindowMode::App) {
                 invalidate();
             }
@@ -394,6 +445,10 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
 
         case WM_SYSKEYDOWN:
+            if (wp == VK_F4) {
+                if ((lp & (1 << 30)) == 0) request_close(); // not again in the next window while it is held
+                return 0;
+            }
             if (events_.on_keydown) events_.on_keydown(wp, true, (lp & (1 << 30)) != 0);
             return 0;
 
@@ -415,20 +470,25 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 TrackMouseEvent(&tme);
                 tracking_mouse_ = true;
             }
-            if (events_.on_mouse_move) {
-                POINT at = cell_at(x, y);
-                events_.on_mouse_move(at.x, at.y);
-            }
+            POINT at = cell_at(x, y);
+            set_mouse(at);
+            if (events_.on_mouse_move) events_.on_mouse_move(at.x, at.y);
             return 0;
         }
 
         case WM_MOUSELEAVE:
             tracking_mouse_ = false;
+            set_mouse(kNoMouse);
             if (events_.on_mouse_leave) events_.on_mouse_leave();
             return 0;
 
         case WM_LBUTTONDOWN:
-        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDOWN: {
+            POINT at = cell_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            if (msg == WM_LBUTTONDOWN && close_area_.contains(at.x, at.y)) {
+                request_close();
+                return 0;
+            }
             if (msg == WM_LBUTTONDOWN && events_.on_mouse_up) {
                 left_down_ = true;
                 SetCapture(hwnd_);
@@ -436,12 +496,12 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (events_.on_mouse_hold) SetTimer(hwnd_, kTimerMouseHold, 400, nullptr);
             }
             if (events_.on_mouse_down) {
-                POINT at = cell_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
                 events_.on_mouse_down(at.x, at.y,
                                       msg == WM_RBUTTONDOWN,
                                       (GetKeyState(VK_CONTROL) & 0x8000) != 0);
             }
             return 0;
+        }
 
         case WM_LBUTTONUP:
             if (left_down_) {
@@ -479,7 +539,15 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             win_y_ = static_cast<int>(static_cast<short>(HIWORD(lp)));
             return 0;
 
+        case WM_CLOSE:
+            // For the others it ends the program: it comes from outside, as with taskkill.
+            if (mode_ != WindowMode::App) break;
+            request_close();
+            return 0;
+
         case WM_DESTROY:
+            leave_children();
+            leave_parent(visible_);
             if (events_.on_destroy) events_.on_destroy();
             return 0;
 

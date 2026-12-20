@@ -71,28 +71,25 @@ void SettingsDialog::open(HINSTANCE hinst,
                           const farui::Theme& theme,
                           std::function<void()> on_saved,
                           std::function<void()> on_edit_ini,
-                          std::function<void()> on_closed,
+                          farui::Window* parent,
                           bool topmost) {
     config_path_ = config_path;
     theme_ = theme;
     on_saved_ = std::move(on_saved);
     on_edit_ini_ = std::move(on_edit_ini);
-    on_closed_ = std::move(on_closed);
 
     build_form(cfg);
 
     if (!created_) {
         win_.on_key = [this](WPARAM vk, bool alt, bool repeat) { return on_key(vk, alt, repeat); };
         win_.on_close = [this] { close(); };
-        if (!win_.create(hinst, L"FireSettingsDialogClass", L"Fire Settings", farui::WindowMode::App, 101)) {
-            close(); // for on_closed_
-            return;
-        }
+        if (!win_.create(hinst, L"FireSettingsDialogClass", L"Fire Settings", farui::WindowMode::App, 101)) return;
         win_.open(form_);
         created_ = true;
     }
     win_.set_theme(theme_);
     win_.set_topmost(topmost);
+    win_.set_parent(parent);
     win_.show();
 }
 
@@ -188,7 +185,6 @@ void SettingsDialog::build_form(const AppConfig& cfg) {
 
 void SettingsDialog::close() {
     win_.hide();
-    if (auto cb = std::exchange(on_closed_, nullptr)) cb();
 }
 
 int SettingsDialog::chosen_preset() {

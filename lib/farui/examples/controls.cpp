@@ -1,6 +1,7 @@
 // farui's controls on a character grid, as in Far: a settings window that takes its size from its
-// font, Far's copy dialog, a warning, and every control in every state.
+// font, Far's copy dialog, a warning, every control in every state, and a window with a text.
 #include "farui/char_window.h"
+#include "farui/text_viewer.h"
 
 #include <algorithm>
 #include <string>
@@ -41,10 +42,57 @@ enum Id {
     kCheck = 100,
 };
 
+// A text that can be scrolled, wrapped and searched, and that grows.
+struct TextDemo {
+    Window                    win;
+    TextViewer                view;
+    std::vector<std::wstring> lines;
+
+    void add_line() {
+        std::wstring line = L"Line " + std::to_wstring(lines.size() + 1);
+        if (lines.size() % 5 == 2) for (int i = 0; i < 40; ++i) line += L" and more";
+        lines.push_back(std::move(line));
+        win.invalidate();
+    }
+
+    void open(HINSTANCE hinst, const Theme& theme, Window* parent) {
+        if (!win.hwnd()) {
+            WindowEvents ev;
+            ev.on_draw = [this](Screen& screen, const Theme& t) {
+                win.draw_frame(screen, t, { .title = L"TEXT", .hints = L"Ctrl+F Find  W Wrap  L Numbers  Ins Add  Esc Close",
+                                            .close = true });
+                view.draw(screen, t, L"It follows the end of the text");
+            };
+            ev.on_keydown = [this](WPARAM vk, bool, bool) {
+                if (view.key(vk)) return;
+                if (vk == VK_ESCAPE) win.hide();
+                else if (vk == VK_INSERT) add_line();
+                else if (vk == 'L') {
+                    view.line_numbers = !view.line_numbers;
+                    win.invalidate();
+                }
+            };
+            ev.on_close = [this] { win.hide(); };
+            view.follows = true;
+            view.line_numbers = true;
+            view.attach(win, ev, [this](const TextViewer::Read& read) { read(lines); });
+            if (!win.create(hinst, L"FarUiTextClass", L"FarUI Text", WindowMode::App, 900, 500, std::move(ev))) return;
+            while (lines.size() < 60) add_line();
+        }
+        win.set_theme(theme);
+        win.set_parent(parent);
+        win.move_to_cursor_monitor();
+        CellSize cell = win.cell();
+        win.show_centered(cell.w * 80, cell.h * 24, 0.2f);
+        view.reset();
+    }
+};
+
 struct Demo {
     CharWindow win;
     Theme      theme = Theme::from_preset(kThemes[0]);
     Form       settings, copy, warning, states;
+    TextDemo   text;
 
     void set_colors(int preset) {
         Theme t = Theme::from_preset(kThemes[preset]);
@@ -57,7 +105,7 @@ struct Demo {
     void build_settings() {
         Form& f = settings;
         f.title = L"SETTINGS";
-        f.hints = L"F2 Theme  F5 Copy  F7 States  F8 Delete  F9 Grid  Esc Exit";
+        f.hints = L"F2 Theme  F3 Text  F5 Copy  F7 States  F8 Delete  F9 Grid  Esc Exit";
 
         f.label(0, 0, L"Theme:");
         f.radio(kTheme + 0, 1, 9, 0, L"Far &Black", true);
@@ -189,7 +237,7 @@ struct Demo {
         build_warning();
         build_states();
         win.on_destroy = [] { PostQuitMessage(0); };
-        win.on_key = [this](WPARAM vk, bool, bool) {
+        win.on_key = [this, hinst](WPARAM vk, bool, bool) {
             if (vk == VK_F9) { // the cells, also over the dialogs
                 win.show_grid(!win.grid_shown());
                 return true;
@@ -200,7 +248,8 @@ struct Demo {
                 for (int i = 0; i < 4; ++i) if (settings.get(kTheme + i).checked) next = (i + 1) % 4;
                 settings.choose_radio(settings.get(kTheme + next));
                 set_colors(next);
-            } else if (vk == VK_F5) win.open(copy);
+            } else if (vk == VK_F3) text.open(hinst, theme, win.window());
+            else if (vk == VK_F5) win.open(copy);
             else if (vk == VK_F7) win.open(states);
             else if (vk == VK_F8) win.open(warning);
             else return false;

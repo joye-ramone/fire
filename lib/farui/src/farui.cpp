@@ -44,6 +44,10 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     ev.on_keydown = [this](WPARAM vk, bool sys, bool rep) { if (cb_.on_keydown) cb_.on_keydown(vk, sys, rep); };
     ev.on_wheel = [this](int delta) { if (cb_.on_wheel && !vm_.modal.open) cb_.on_wheel(delta); };
     ev.on_focus_lost = [this]() { if (cb_.on_focus_lost) cb_.on_focus_lost(); };
+    ev.on_close = [this]() {
+        if (cb_.on_close) cb_.on_close();
+        else hide();
+    };
     ev.on_destroy = []() { PostQuitMessage(0); };
     ev.on_message = [this](UINT m, WPARAM w, LPARAM l, LRESULT& out) {
         if (m == WM_TIMER && w == kTimerCursorBlink) {
@@ -56,7 +60,6 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     };
 
     ev.on_mouse_move = [this](int x, int y) {
-        mouse_ = { x, y };
         if (vm_.modal.open) { // what is behind the dialog does not react
             if (pressed_ == Pressed::ModalInput && main_win_.is_mouse_down()) {
                 size_t at = text_edit_index_at(vm_.modal.input_area, vm_.modal.input, vm_.modal.input_scroll, x);
@@ -72,7 +75,6 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     };
 
     ev.on_mouse_leave = [this]() {
-        mouse_ = kNoMouse;
         hovered_tab_ = hovered_row_ = -1;
         main_win_.invalidate();
     };
@@ -96,11 +98,6 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
                 cb_.on_modal_text(at, twice ? Callbacks::TextMouse::Word
                                             : (shift ? Callbacks::TextMouse::Extend : Callbacks::TextMouse::Place));
             }
-            return;
-        }
-        if (!right_btn && close_area_.contains(x, y)) {
-            if (cb_.on_close) cb_.on_close();
-            else hide();
             return;
         }
         if (int tab = tab_at(x, y); tab >= 0 && !right_btn) {
@@ -127,7 +124,7 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     WindowEvents help_ev;
     help_ev.on_draw = [this](Screen& screen, const Theme& t) {
         Cells all{ 0, 0, screen.cols(), screen.rows() };
-        draw_frame(screen, t, all, { .title = vm_.hotkeys_title });
+        help_win_.draw_frame(screen, t, { .title = vm_.hotkeys_title });
         draw_hotkeys_list(screen, t, all.inset(kPanelPad, 1), vm_.hotkeys);
     };
     help_win_.create(hinst, (cls + L"_Help").c_str(), L"Hotkeys", WindowMode::SidePanel,
@@ -136,7 +133,7 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
     WindowEvents info_ev;
     info_ev.on_draw = [this](Screen& screen, const Theme& t) {
         Cells all{ 0, 0, screen.cols(), screen.rows() };
-        draw_frame(screen, t, all, { .title = vm_.sysinfo_title });
+        info_win_.draw_frame(screen, t, { .title = vm_.sysinfo_title });
         draw_key_value_list(screen, t, all.inset(kPanelPad, 1), vm_.sysinfo_rows);
     };
     info_win_.create(hinst, (cls + L"_Info").c_str(), L"SysInfo", WindowMode::SidePanel,
@@ -144,19 +141,12 @@ bool PopupWindow::create(HINSTANCE hinst, const wchar_t* class_name, const wchar
 
     WindowEvents notice_ev;
     notice_ev.on_draw = [this](Screen& screen, const Theme& t) { draw_notice(screen, t); };
-    notice_ev.on_mouse_move = [this](int x, int y) {
-        notice_mouse_ = { x, y };
-        notice_win_.invalidate();
-    };
-    notice_ev.on_mouse_leave = [this]() {
-        notice_mouse_ = kNoMouse;
-        notice_win_.invalidate();
-    };
+    notice_ev.on_close = [this]() { if (cb_.on_notice_click) cb_.on_notice_click(false); };
+    notice_ev.on_mouse_move = [this](int, int) { notice_win_.invalidate(); };
+    notice_ev.on_mouse_leave = [this]() { notice_win_.invalidate(); };
     notice_ev.on_mouse_down = [this](int x, int y, bool right_btn, bool) {
         if (right_btn || !cb_.on_notice_click) return;
-        pressed_ = Pressed::None;
-        if (notice_close_area_.contains(x, y)) cb_.on_notice_click(false);
-        else if (notice_button_area_.contains(x, y)) pressed_ = Pressed::NoticeButton;
+        pressed_ = notice_button_area_.contains(x, y) ? Pressed::NoticeButton : Pressed::None;
     };
     notice_ev.on_mouse_up = [this](int x, int y) {
         bool was = std::exchange(pressed_, Pressed::None) == Pressed::NoticeButton;
@@ -229,7 +219,6 @@ SIZE PopupWindow::main_size() {
 
 void PopupWindow::show_centered(const ViewModel& vm) {
     vm_ = vm;
-    mouse_ = kNoMouse;
     hovered_row_ = hovered_tab_ = -1;
     cursor_on_ = true;
     main_win_.move_to_cursor_monitor();
@@ -361,7 +350,6 @@ void PopupWindow::update_notice_panel() {
         notice_win_.hide();
         return;
     }
-    notice_mouse_ = kNoMouse;
     int wanted = text_cells(vm_.notice.text) + (kPanelPad + 1) * 2;
     if (!vm_.notice.button.empty()) wanted += button_cells(vm_.notice.button) + 2;
     int most = cols(main_win_.cell());
@@ -377,9 +365,8 @@ void PopupWindow::update_notice_panel() {
 
 void PopupWindow::draw_main(Screen& screen, const Theme& t) {
     Cells all{ 0, 0, screen.cols(), screen.rows() };
-    close_area_ = draw_frame(screen, t, all, { .title = vm_.title, .hints = vm_.hints_text,
-                                               .badge = vm_.left_badge, .short_badge = vm_.left_badge_short,
-                                               .close = true, .mouse = vm_.modal.open ? kNoMouse : mouse_ });
+    main_win_.draw_frame(screen, t, { .title = vm_.title, .hints = vm_.hints_text, .badge = vm_.left_badge,
+                                      .short_badge = vm_.left_badge_short, .close = true }, !vm_.modal.open);
     Cells row{ 1, kInputRow, all.w - 2, 1 };
     draw_text_input(screen, t, row, vm_.prompt.empty() ? L">" : vm_.prompt, vm_.query, vm_.counter,
                     cursor_on_ && !vm_.modal.open);
@@ -403,7 +390,7 @@ void PopupWindow::draw_main(Screen& screen, const Theme& t) {
 
     if (vm_.modal.open) {
         scroll_bar_ = {};
-        vm_.modal.draw(screen, t, cursor_on_, mouse_);
+        vm_.modal.draw(screen, t, cursor_on_, main_win_.mouse());
     }
 }
 
@@ -438,14 +425,15 @@ void PopupWindow::paint_icon(Canvas& cv) {
 
 void PopupWindow::draw_notice(Screen& screen, const Theme& t) {
     Cells all{ 0, 0, screen.cols(), screen.rows() };
-    notice_close_area_ = draw_frame(screen, t, all, { .close = true, .mouse = notice_mouse_ });
+    notice_win_.draw_frame(screen, t, { .close = true });
     Cells row{ kPanelPad + 1, 1, all.w - (kPanelPad + 1) * 2, 1 };
     notice_button_area_ = {};
     if (!vm_.notice.button.empty()) {
         int w = button_cells(vm_.notice.button);
         notice_button_area_ = { row.right() - w, 1, w, 1 };
+        POINT mouse = notice_win_.mouse();
         draw_button(screen, t, notice_button_area_.x, 1, vm_.notice.button,
-                    { .hovered = notice_button_area_.contains(notice_mouse_.x, notice_mouse_.y) });
+                    { .hovered = notice_button_area_.contains(mouse.x, mouse.y) });
         row.w -= w + 2;
     }
     screen.put(row.x, 1, vm_.notice.text, vm_.notice.is_error ? 0xFF5555 : t.item_fg, t.bg, row.w);

@@ -1,4 +1,5 @@
 #include "farui/text_edit.h"
+#include "farui/clipboard.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -14,36 +15,6 @@ CharKind kind_of(wchar_t ch) {
     // Surrogates count as letters, so a word move does not stop inside a pair.
     bool word = iswalnum(ch) || ch == L'_' || IS_HIGH_SURROGATE(ch) || IS_LOW_SURROGATE(ch);
     return word ? CharKind::Word : CharKind::Other;
-}
-
-bool put_clipboard_text(HWND owner, std::wstring_view text) {
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
-    if (!mem) return false;
-    if (auto* to = static_cast<wchar_t*>(GlobalLock(mem))) {
-        std::copy(text.begin(), text.end(), to);
-        to[text.size()] = L'\0';
-        GlobalUnlock(mem);
-        if (OpenClipboard(owner)) {
-            bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem);
-            CloseClipboard();
-            if (ok) return true; // the clipboard owns mem now
-        }
-    }
-    GlobalFree(mem);
-    return false;
-}
-
-std::wstring get_clipboard_text(HWND owner) {
-    std::wstring text;
-    if (!OpenClipboard(owner)) return text;
-    if (HANDLE mem = GetClipboardData(CF_UNICODETEXT)) {
-        if (auto* from = static_cast<const wchar_t*>(GlobalLock(mem))) {
-            text.assign(from, wcsnlen(from, GlobalSize(mem) / sizeof(wchar_t)));
-            GlobalUnlock(mem);
-        }
-    }
-    CloseClipboard();
-    return text;
 }
 
 } // namespace
@@ -110,7 +81,7 @@ size_t TextEdit::next(size_t pos, bool word) const {
 }
 
 bool TextEdit::key(WPARAM vk, bool ctrl, bool shift, HWND owner) {
-    auto copy = [&] { return has_selection() && put_clipboard_text(owner, selected()); };
+    auto copy = [&] { return has_selection() && set_clipboard_text(owner, selected()); };
     auto cut = [&] { if (copy()) erase(sel_begin(), sel_end()); };
     auto paste = [&] {
         std::wstring added = get_clipboard_text(owner);

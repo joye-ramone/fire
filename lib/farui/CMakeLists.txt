@@ -4,7 +4,9 @@ add_library(farui STATIC
     src/canvas.cpp
     src/window.cpp
     src/widgets.cpp
+    src/clipboard.cpp
     src/text_edit.cpp
+    src/text_viewer.cpp
     src/scroll_bar.cpp
     src/drop_list.cpp
     src/screen.cpp

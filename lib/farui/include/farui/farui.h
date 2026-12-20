@@ -95,6 +95,7 @@ public:
     void invalidate_sysinfo();
 
     HWND hwnd() const { return main_win_.hwnd(); }
+    Window* window() { return &main_win_; } // the parent of windows opened from it
     bool is_visible() const { return main_win_.is_visible(); }
 
 private:
@@ -126,12 +127,10 @@ private:
     Callbacks cb_;
     ViewModel vm_;
 
-    // Where the last draw has put things, and the mouse.
-    Cells              close_area_{};
+    // Where the last draw has put things, and what the mouse is on.
     Cells              list_area_{};
     ScrollBar          scroll_bar_{};
     std::vector<Cells> tab_areas_;
-    POINT              mouse_ = kNoMouse;
     int                hovered_row_ = -1;
     int                hovered_tab_ = -1;
     bool               cursor_on_ = true;
@@ -141,8 +140,6 @@ private:
     DWORD              input_press_time_ = 0; // of the last press in a dialog's input box, for double clicks
     size_t             input_press_at_ = 0;
     Cells              notice_button_area_{};
-    Cells              notice_close_area_{};
-    POINT              notice_mouse_ = kNoMouse;
 
     Window main_win_;
     Window help_win_;

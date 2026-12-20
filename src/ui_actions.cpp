@@ -495,34 +495,16 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         }
     } else if (act_item.target == L"act:view_file") {
         std::wstring path = action_target_.target;
-        console_keep_fire_open_ = true;
         viewer_win_.open(hinst_, to_farui_theme(config_), path,
-                         [this]() {
-                             console_keep_fire_open_ = false;
-                             if (is_visible() && hwnd()) {
-                                 SetForegroundWindow(hwnd());
-                                 SetFocus(hwnd());
-                                 sync_view();
-                             }
-                         },
-                         config_.always_on_top);
+                         win_.window(), config_.always_on_top);
     } else if (act_item.target == L"act:hash_file") {
         std::wstring path = action_target_.target;
         std::wstring fname = std::filesystem::path(path).filename().wstring();
-        console_keep_fire_open_ = true;
         console_win_.open(hinst_, to_farui_theme(config_),
                           L"Hash \u00B7 " + fname,
                           L"cmd.exe /c certutil -hashfile \"" + path + L"\" SHA256 & certutil -hashfile \"" + path + L"\" MD5",
                           std::filesystem::path(path).parent_path().wstring(),
-                          [this]() {
-                              console_keep_fire_open_ = false;
-                              if (is_visible() && hwnd()) {
-                                  SetForegroundWindow(hwnd());
-                                  SetFocus(hwnd());
-                                  sync_view();
-                              }
-                          },
-                          config_.always_on_top);
+                          win_.window(), config_.always_on_top);
     } else if (act_item.target == L"act:rename_file") {
         std::filesystem::path old_p(action_target_.target);
         confirm_dialog_.open = true;
@@ -749,20 +731,8 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
                 if (!args.empty()) cmdline += L" " + args;
             }
         }
-        std::function<void()> on_done;
-        if (!is_shell_cmd) {
-            console_keep_fire_open_ = true;
-            on_done = [this]() {
-                console_keep_fire_open_ = false;
-                if (is_visible() && hwnd()) {
-                    SetForegroundWindow(hwnd());
-                    SetFocus(hwnd());
-                    sync_view();
-                }
-            };
-        }
         console_win_.open(hinst_, to_farui_theme(config_), target.title, cmdline, target.workdir,
-                          std::move(on_done), !is_shell_cmd && config_.always_on_top);
+                          win_.window(), !is_shell_cmd && config_.always_on_top);
     } else if (act_item.target == L"act:git_status" || act_item.target == L"act:git_pull" ||
                act_item.target == L"act:git_fetch"  || act_item.target == L"act:git_diff" ||
                act_item.target == L"act:git_log") {
@@ -773,19 +743,10 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
                                (act_item.target == L"act:git_fetch")  ? L"git fetch --all --prune" :
                                (act_item.target == L"act:git_diff")   ? L"git diff --stat" :
                                                                         L"git log --oneline -20";
-        console_keep_fire_open_ = true;
         console_win_.open(hinst_, to_farui_theme(config_),
                           repo_name + L" \u00B7 " + git_cmd,
                           L"cmd.exe /c " + git_cmd, dir,
-                          [this]() {
-                              console_keep_fire_open_ = false;
-                              if (is_visible() && hwnd()) {
-                                  SetForegroundWindow(hwnd());
-                                  SetFocus(hwnd());
-                                  sync_view();
-                              }
-                          },
-                          config_.always_on_top);
+                          win_.window(), config_.always_on_top);
     } else if (act_item.target == L"act:git_branches") {
         auto branches = read_git_local_branches(std::filesystem::path(action_target_.target));
         action_items_.clear();
@@ -807,20 +768,11 @@ void LauncherWindow::execute_quick_action(const Item& act_item) {
         std::wstring branch = act_item.target.substr(17);
         std::wstring dir = action_target_.target;
         std::wstring repo_name = action_target_.title;
-        console_keep_fire_open_ = true;
         console_win_.open(hinst_, to_farui_theme(config_),
                           repo_name + L" \u00B7 checkout " + branch,
                           L"cmd.exe /c git checkout \"" + branch + L"\"", dir,
-                          [this]() {
-                              console_keep_fire_open_ = false;
-                              start_async_index(); // refresh [branch] badge
-                              if (is_visible() && hwnd()) {
-                                  SetForegroundWindow(hwnd());
-                                  SetFocus(hwnd());
-                                  sync_view();
-                              }
-                          },
-                          config_.always_on_top);
+                          win_.window(), config_.always_on_top,
+                          [this]() { start_async_index(); }); // refresh [branch] badge
     } else if (act_item.target == L"act:open_folder") {
         std::wstring sel_args = L"/select,\"" + action_target_.target + L"\"";
         close_quick_actions();

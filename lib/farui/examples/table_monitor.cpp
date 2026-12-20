@@ -7,8 +7,6 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
     farui::Window app;
     farui::Theme theme = farui::Theme::far_navy();
     int selected = 0;
-    POINT mouse = farui::kNoMouse;
-    farui::Cells close_area{};
     farui::ModalDialog confirm;
 
     std::vector<farui::TableColumn> cols = {
@@ -31,15 +29,15 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
     farui::WindowEvents ev;
     ev.on_draw = [&](farui::Screen& screen, const farui::Theme& t) {
         farui::Cells all{ 0, 0, screen.cols(), screen.rows() };
-        close_area = draw_frame(screen, t, all, { .title = L"FARUI COMPONENT DEMO",
-                                                  .hints = L"Up/Down:Select  F2:Theme  F8:Confirm  Esc:Exit",
-                                                  .close = true, .mouse = mouse });
+        app.draw_frame(screen, t, { .title = L"FARUI COMPONENT DEMO",
+                                    .hints = L"Up/Down:Select  F2:Theme  F8:Confirm  Esc:Exit",
+                                    .close = true }, !confirm.open);
         farui::Cells inner = all.inset(2, 1);
         farui::Cells values{ inner.right() - 24, inner.y, 24, inner.h };
         draw_table_view(screen, t, { inner.x, inner.y, inner.w - 27, inner.h }, cols, rows, selected);
         screen.fill({ values.x - 2, inner.y, 1, inner.h }, U'\u2502', t.border, t.bg);
         draw_key_value_list(screen, t, values, stats);
-        confirm.draw(screen, t, true, mouse);
+        confirm.draw(screen, t, true, app.mouse());
     };
     ev.on_keydown = [&](WPARAM vk, bool, bool) {
         if (confirm.open) {
@@ -66,11 +64,8 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
         }
         app.invalidate();
     };
-    ev.on_mouse_move = [&](int x, int y) { mouse = { x, y }; app.invalidate(); };
-    ev.on_mouse_leave = [&]() { mouse = farui::kNoMouse; app.invalidate(); };
-    ev.on_mouse_down = [&](int x, int y, bool right, bool) {
-        if (!right && !confirm.open && close_area.contains(x, y)) app.close();
-    };
+    ev.on_mouse_move = [&](int, int) { app.invalidate(); };
+    ev.on_mouse_leave = [&]() { app.invalidate(); };
     ev.on_destroy = []() { PostQuitMessage(0); };
 
     if (!app.create(hinst, L"FarUiDemoClass", L"FarUI Demo", farui::WindowMode::App, 920, 480, std::move(ev))) {
