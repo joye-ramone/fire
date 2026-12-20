@@ -256,6 +256,7 @@ void Form::draw(Screen& screen, const Theme& theme, bool dialog, bool active, bo
     for (int i = 0; i < static_cast<int>(controls_.size()); ++i) {
         draw_control(screen, t, controls_[i], &controls_[i] == focus, i == over, cursor_on);
     }
+    if (focus) screen.set_focus(on_screen(*focus));
     if (open_list_) open_list_->list.draw_list(screen, t, on_screen(*open_list_));
 }
 

@@ -63,6 +63,12 @@ public:
     void shadow(const Cells& area); // keeps the characters and makes them dark
     void cursor(int x, int y);
 
+    // For the effects: what lies over the rest, the highest last, and what has the focus.
+    void raise(const Cells& area) { raised_.push_back(area); }
+    void set_focus(const Cells& area) { focus_ = area; }
+    const std::vector<Cells>& raised() const { return raised_; }
+    const Cells& focus() const { return focus_; }
+
     std::wstring row_text(int y) const; // for tests
 
 private:
@@ -71,6 +77,8 @@ private:
     int               cols_ = 0;
     int               rows_ = 0;
     std::vector<Cell> cells_;
+    std::vector<Cells> raised_;
+    Cells             focus_{};
 };
 
 } // namespace farui

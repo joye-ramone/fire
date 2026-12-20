@@ -26,9 +26,15 @@ struct Constants { // cbuffer Crt
     float time, power, fade, flames;
     float flame_w, flame_h, shine, frost;
     float cracks, broken, hit_x, hit_y;
-    float pixel_x, pixel_y, aspect, unused;
+    float pixel_x, pixel_y, aspect, shade;
+    float lamp_x, lamp_y, lit;
+    int   box_count;
+    Box   focus;
+    Box   boxes[Moment::kBoxes];
+    float falls[Moment::kBoxes][4];
+    float glint_at, glint, unused[2];
 };
-static_assert(sizeof(Constants) == 128);
+static_assert(sizeof(Constants) == 304);
 
 constexpr float kMostCurve = 0.16f;
 
@@ -228,6 +234,24 @@ void CrtScreen::draw(const Effects& effects, float glow_px, int line_px, float f
     k.pixel_y = pixel / static_cast<float>(h_);
     k.aspect = static_cast<float>(w_) / static_cast<float>(h_);
 
+    k.shade = strength(effects.shade);
+    k.lit = lines_.view ? strength(effects.mouse_light) * strength(now.lit) : 0.0f;
+    k.lamp_x = now.lamp_x / static_cast<float>(w_);
+    k.lamp_y = now.lamp_y / static_cast<float>(h_);
+    k.glint = strength(effects.glint);
+    k.glint_at = strength(now.glint);
+    auto scaled = [&](const Box& b) { return Box{ b.left / pixel, b.top / pixel, b.right / pixel, b.bottom / pixel }; };
+    k.focus = scaled(now.focus);
+    k.box_count = k.shade > 0.0f ? std::clamp(now.box_count, 0, Moment::kBoxes) : 0;
+    for (int i = 0; i < k.box_count; ++i) {
+        const Box& b = k.boxes[i] = scaled(now.boxes[i]);
+        // Down to the right, or away from the lamp.
+        float x = (b.left + b.right) * 0.5f - now.lamp_x / pixel, y = (b.top + b.bottom) * 0.5f - now.lamp_y / pixel;
+        float far_by = std::max(1.0f, std::hypot(x, y)), fall = std::min(far_by * 0.15f, 16.0f);
+        k.falls[i][0] = std::lerp(9.0f, x / far_by * fall, k.lit);
+        k.falls[i][1] = std::lerp(11.0f, y / far_by * fall, k.lit);
+    }
+
     const bool trails = effects.afterglow > 0.0f && (trail_[0].texture || (make(trail_[0], w_, h_) && make(trail_[1], w_, h_)));
     k.fade = trails && has_trail_ ? strength(now.fade) : 0.0f;
     has_trail_ = trails;
@@ -240,12 +264,13 @@ void CrtScreen::draw(const Effects& effects, float glow_px, int line_px, float f
     c->PSSetSamplers(0, 1, gpu_->sampler.GetAddressOf());
 
     auto pass = [&](ID3D11PixelShader* shader, ID3D11RenderTargetView* to, int w, int h,
-                    ID3D11ShaderResourceView* from, ID3D11ShaderResourceView* light, ID3D11ShaderResourceView* heat = nullptr) {
-        ID3D11ShaderResourceView* none[3]{};
-        c->PSSetShaderResources(0, 3, none); // the last target is a source now
+                    ID3D11ShaderResourceView* from, ID3D11ShaderResourceView* light, ID3D11ShaderResourceView* heat = nullptr,
+                    ID3D11ShaderResourceView* lines = nullptr) {
+        ID3D11ShaderResourceView* none[4]{};
+        c->PSSetShaderResources(0, 4, none); // the last target is a source now
         c->OMSetRenderTargets(1, &to, nullptr);
-        ID3D11ShaderResourceView* views[3]{ from, light, heat };
-        c->PSSetShaderResources(0, 3, views);
+        ID3D11ShaderResourceView* views[4]{ from, light, heat, lines };
+        c->PSSetShaderResources(0, 4, views);
         D3D11_VIEWPORT view{ 0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f };
         c->RSSetViewports(1, &view);
         c->PSSetShader(shader, nullptr, 0);
@@ -263,7 +288,7 @@ void CrtScreen::draw(const Effects& effects, float glow_px, int line_px, float f
     }
     if (k.flames > 0.0f) pass(gpu_->burn.Get(), heat_.target.Get(), half_w, half_h, lines_.view.Get(), nullptr);
     pass(gpu_->screen.Get(), window_.Get(), w_, h_, shown, k.glow > 0.0f ? light_.view.Get() : nullptr,
-         k.flames > 0.0f ? heat_.view.Get() : nullptr);
+         k.flames > 0.0f ? heat_.view.Get() : nullptr, k.lit > 0.0f ? lines_.view.Get() : nullptr);
     c->ClearState();
 }
 

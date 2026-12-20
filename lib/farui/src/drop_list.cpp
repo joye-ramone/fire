@@ -152,6 +152,7 @@ void DropList::draw_list(Screen& screen, const Theme& t, const Cells& field) {
     screen.fill(box, U' ', t.item_fg, t.bg);
     screen.frame(box, Frame::Single, t.border, t.bg);
     Cells rows = box.inset(1, 1);
+    screen.raise(box);
     list_rect = rect(box);
     rows_rect_ = rect(rows);
     row_h_ = 1.0f;
@@ -164,6 +165,7 @@ void DropList::draw_list(Screen& screen, const Theme& t, const Cells& field) {
         const std::wstring& item = items[shown_[row]];
         uint32_t fg = row == cursor_.selected ? t.sel_fg : t.item_fg, bg = row == cursor_.selected ? t.sel_bg : t.bg;
         screen.fill({ rows.x, y, rows.w, 1 }, U' ', fg, bg);
+        if (row == cursor_.selected) screen.set_focus({ rows.x, y, rows.w, 1 });
         if (shown_[row] == selected) screen.put_char(rows.x, y, U'\u221A', fg, bg); // Far's mark
         int x = rows.x + 2, room = rows.w - 2;
         screen.put(x, y, item, fg, bg, room);

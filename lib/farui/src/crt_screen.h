@@ -10,13 +10,24 @@ namespace farui {
 
 struct Gpu;
 
-// Where the moving effects are.
+struct Box { // in pixels
+    float left = 0.0f, top = 0.0f, right = 0.0f, bottom = 0.0f;
+};
+
+// Where the moving effects are, and what they are about. The host knows that, not the picture.
 struct Moment {
     float time = 0.0f;  // in seconds
     float power = 1.0f; // 0: just switched on, 1: the whole picture
     float fade = 0.0f;  // how much of the last picture is still there
     float broken = 1.0f; // 0: the glass has just been hit, 1: the cracks are all there
     float hit_x = 0.7f, hit_y = 0.36f; // where, as a part of the window
+    float lit = 0.0f; // the lamp at the mouse, and the pixel it is at
+    float lamp_x = 0.0f, lamp_y = 0.0f;
+    float glint = 1.0f; // on its way over the focus, from 0 to 1
+    Box   focus{};
+    static constexpr int kBoxes = 4;
+    Box   boxes[kBoxes]{}; // what is raised, the highest last
+    int   box_count = 0;
 };
 
 // What the curved glass shows at a pixel of the window. For the mouse.
@@ -31,7 +42,7 @@ public:
 
     bool resize(int width, int height); // the old picture must not be in use any more
     Microsoft::WRL::ComPtr<IDXGISurface> picture() const; // to draw on
-    Microsoft::WRL::ComPtr<IDXGISurface> lines(); // for flames: the lines that burn, white on black
+    Microsoft::WRL::ComPtr<IDXGISurface> lines(); // for flames and mouse_light: the drawn lines, white on black
 
     // glow_px is how far the glow reaches, line_px the height of a scanline, and flame_px of a flame.
     void draw(const Effects& effects, float glow_px, int line_px, float flame_px, const Moment& now = {});

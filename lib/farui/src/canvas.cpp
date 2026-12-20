@@ -16,6 +16,7 @@ double now_seconds() {
 }
 
 constexpr double kBreakSeconds = 0.3;
+constexpr double kGlintSeconds = 0.45;
 
 // How long it takes until the afterglow has become a third.
 float afterglow_seconds(const Effects& e) {
@@ -147,7 +148,7 @@ bool Canvas::end_draw() {
 
 // The same shapes as on the picture, in white. Without them nothing burns.
 void Canvas::draw_burning_lines() {
-    if (theme_.effects.flames <= 0.0f) return;
+    if (!needs_lines()) return;
     auto surface = crt_->lines();
     if (!surface) return;
     auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -174,6 +175,7 @@ bool Canvas::show_picture(bool changed) {
     const double now = now_seconds();
     if (std::exchange(switching_on_, false) && e.switch_on > 0.0f) switched_on_ = now;
     if (std::exchange(breaking_, false) && e.cracks > 0.0f) broken_ = now;
+    if (std::exchange(glinting_, false) && e.glint > 0.0f && !focus_.empty()) glint_ = now;
     if (changed) last_change_ = now;
     // What was on the screen starts to fade when it is gone, however long it has been there.
     const double passed = std::min(now - std::exchange(last_frame_, now), 0.05);
@@ -183,6 +185,26 @@ bool Canvas::show_picture(bool changed) {
     m.fade = static_cast<float>(std::exp(-passed / afterglow_seconds(e)));
     m.hit_x = hit_.x;
     m.hit_y = hit_.y;
+    place(m);
+    if (glint_ >= 0.0) {
+        m.glint = e.glint > 0.0f ? static_cast<float>(std::min(1.0, (now - glint_) / kGlintSeconds)) : 1.0f;
+        if (m.glint >= 1.0f) glint_ = -1.0;
+    }
+    if (e.mouse_light > 0.0f) {
+        if (lit_ <= 0.0f) lamp_ = mouse_; // it is lit where the mouse comes in
+        const float to = pointed_ ? 1.0f : 0.0f;
+        const float step = 1.0f - static_cast<float>(std::exp(-passed / 0.045));
+        lamp_.x += (mouse_.x - lamp_.x) * step;
+        lamp_.y += (mouse_.y - lamp_.y) * step;
+        lit_ += (to - lit_) * step;
+        if (lamp_settled()) {
+            lamp_ = mouse_;
+            lit_ = to;
+        }
+        m.lit = lit_;
+        m.lamp_x = lamp_.x;
+        m.lamp_y = lamp_.y;
+    }
     if (broken_ >= 0.0) {
         m.broken = e.cracks > 0.0f ? static_cast<float>(std::min(1.0, (now - broken_) / kBreakSeconds)) : 1.0f;
         if (m.broken >= 1.0f) broken_ = -1.0;
@@ -196,6 +218,27 @@ bool Canvas::show_picture(bool changed) {
     return crt_->show();
 }
 
+void Canvas::place(Moment& m) const {
+    auto box = [&](const Cells& c) {
+        return Box{ static_cast<float>(origin_.x + c.x * cell_.w), static_cast<float>(origin_.y + c.y * cell_.h),
+                    static_cast<float>(origin_.x + c.right() * cell_.w), static_cast<float>(origin_.y + c.bottom() * cell_.h) };
+    };
+    m.focus = box(focus_);
+    const size_t n = std::min<size_t>(raised_.size(), Moment::kBoxes);
+    for (size_t i = 0; i < n; ++i) m.boxes[i] = box(raised_[raised_.size() - n + i]);
+    m.box_count = static_cast<int>(n);
+}
+
+void Canvas::point_at(POINT px) {
+    mouse_ = { static_cast<float>(px.x) + 0.5f, static_cast<float>(px.y) + 0.5f };
+    pointed_ = true;
+}
+
+bool Canvas::lamp_settled() const {
+    return std::fabs(lit_ - (pointed_ ? 1.0f : 0.0f)) < 0.01f &&
+           (!pointed_ || (std::fabs(lamp_.x - mouse_.x) < 0.5f && std::fabs(lamp_.y - mouse_.y) < 0.5f));
+}
+
 void Canvas::break_glass(float x, float y) {
     hit_ = { x, y };
     breaking_ = true;
@@ -204,7 +247,8 @@ void Canvas::break_glass(float x, float y) {
 bool Canvas::wants_frame() const {
     if (!crt_ || !rt_) return false;
     const Effects& e = theme_.effects;
-    return e.moving() || switched_on_ >= 0.0 || broken_ >= 0.0 ||
+    return e.moving() || switched_on_ >= 0.0 || broken_ >= 0.0 || glint_ >= 0.0 ||
+           (e.mouse_light > 0.0f && !lamp_settled()) ||
            (e.afterglow > 0.0f && last_frame_ - last_change_ < 5.0 * afterglow_seconds(e));
 }
 

@@ -110,6 +110,7 @@ void ListBox::draw(Screen& screen, const Theme& t, const Cells& area, int bar_x,
             put_aligned(screen, { body.x, body.y + body.h / 2, body.w, 1 }, empty_message, Align::Center, t.item_dim_fg, t.bg);
         }
     }
+    if (active && shown > 0) screen.set_focus({ body.x, body.y + cursor.in_view(), body.w, 1 });
     bar_ = draw_scroll_bar(screen, t, { bar_x, body.y, 1, body.h }, n, rows_, cursor.top);
     if (!active) bar_ = {};
 }

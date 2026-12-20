@@ -36,14 +36,15 @@ constexpr Part kParts[] = { // kStillParts that stand still, then those that mov
     { L"&Dark corners:",   &Effects::corners },   { L"C&urved glass:",  &Effects::curve },
     { L"Color s&tripes:",  &Effects::stripes },   { L"Color fr&inges:", &Effects::fringes },
     { L"&Polished glass:", &Effects::shine },     { L"Ic&y edges:",     &Effects::frost },
-    { L"Crac&ks:",         &Effects::cracks },
+    { L"Crac&ks:",         &Effects::cracks },    { L"Soft shade:",      &Effects::shade },
     { L"&Flicker:",        &Effects::flicker },   { L"&Rolling band:",  &Effects::band },
     { L"&Noise:",          &Effects::noise },     { L"&Wobble:",        &Effects::wobble },
     { L"Afterg&low:",      &Effects::afterglow }, { L"Switc&h-on:",     &Effects::switch_on },
     { L"Fla&mes:",         &Effects::flames },
+    { L"Focus glint:",     &Effects::glint },     { L"Mouse light:",     &Effects::mouse_light },
 };
 
-constexpr int kStillParts = 9;
+constexpr int kStillParts = 10;
 
 struct Look {
     const wchar_t* name;
@@ -63,6 +64,7 @@ const Look kLooks[] = {
     { L"Smashed", { .scanlines = 0.2f, .glow = 0.5f, .corners = 0.3f, .shine = 0.7f, .cracks = 0.8f } },
     { L"All at once", { .scanlines = 0.4f, .glow = 0.6f, .corners = 0.5f, .curve = 0.4f, .shine = 0.5f, .cracks = 0.8f,
                         .noise = 0.3f, .flames = 0.6f, .switch_on = 0.6f } },
+    { L"Lamp", { .glow = 0.3f, .shine = 0.2f, .shade = 0.8f, .glint = 0.7f, .mouse_light = 0.7f } },
 };
 
 // A text that can be scrolled, wrapped and searched, and that grows.
@@ -287,10 +289,10 @@ struct Demo {
             f.number(kPart + i, column + 16, row, 13, 0, 0, 100, 5);
         }
         show_parts();
-        f.line(13);
-        f.button(kReplay, 14, L"Switch on again");
-        f.button(kBreak, 14, L"Break again");
-        f.button(kEffectsClose, 14, L"&Close", true);
+        f.line(14);
+        f.button(kReplay, 15, L"Switch on again");
+        f.button(kBreak, 15, L"Break again");
+        f.button(kEffectsClose, 15, L"&Close", true);
         f.on_change = [this](Control& c) {
             if (c.id >= kPart) looks.*kParts[c.id - kPart].value = static_cast<float>(c.value) / 100.0f;
             else if (c.id >= kLook) looks = kLooks[c.id - kLook].effects;

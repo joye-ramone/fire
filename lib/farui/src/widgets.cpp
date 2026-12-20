@@ -71,6 +71,8 @@ Cells draw_frame(Screen& screen, const Theme& t, const Cells& area, const FrameT
 
 void draw_dialog_margin(Screen& screen, const Theme& t, const Cells& frame) {
     Cells outer = frame.inset(-kDialogMarginX, -kDialogMarginY);
+    screen.raise(outer);
+    if (t.effects.shade > 0.0f) return; // a soft one comes with the effects
     screen.shadow({ outer.right(), outer.y + 1, 2, outer.h });
     screen.shadow({ outer.x + 2, outer.bottom(), outer.w - 2, 1 });
     screen.fill(outer, U' ', t.item_fg, t.bg);

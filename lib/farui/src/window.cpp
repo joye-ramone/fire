@@ -244,7 +244,8 @@ void Window::snap(RECT& r, WPARAM edge) {
 void Window::paint() {
     CellSize c = canvas_.cell_size();
     if (c.w <= 0 || c.h <= 0) return;
-    const Theme& t = canvas_.theme();
+    Theme t = canvas_.theme();
+    if (!canvas_.has_effects()) t.effects = {}; // nothing may count on them
     screen_.resize(win_w_ / c.w, win_h_ / c.h);
     screen_.clear(t.item_fg, t.bg);
     if (events_.on_draw) events_.on_draw(screen_, t);
@@ -503,6 +504,8 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             int y = GET_Y_LPARAM(lp);
             if (x == last_mouse_.x && y == last_mouse_.y) return 0;
             last_mouse_ = {x, y};
+            canvas_.point_at(last_mouse_);
+            animate();
             held_at_ = {x, y};
             if (!tracking_mouse_) {
                 TRACKMOUSEEVENT tme{};
@@ -520,6 +523,8 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_MOUSELEAVE:
             tracking_mouse_ = false;
+            canvas_.point_away();
+            animate();
             set_mouse(kNoMouse);
             if (events_.on_mouse_leave) events_.on_mouse_leave();
             return 0;

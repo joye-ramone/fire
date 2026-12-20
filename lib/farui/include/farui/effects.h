@@ -14,6 +14,7 @@ struct Effects {
     float shine = 0.0f;     // polished glass: light falls on it from above
     float frost = 0.0f;     // ice that grows from the edges
     float cracks = 0.0f;    // broken glass; Window::break_glass says where
+    float shade = 0.0f;     // a soft shadow under dialogs and lists, instead of Far's flat one
 
     // With these it draws all the time while it is shown.
     float flicker = 0.0f;
@@ -25,11 +26,14 @@ struct Effects {
     // With these it draws for a moment longer.
     float afterglow = 0.0f; // what was there fades out
     float switch_on = 0.0f; // the picture opens from a line when the window is shown; 1 takes a second
+    float glint = 0.0f;     // light runs over what gets the focus
+    float mouse_light = 0.0f; // the mouse is a lamp: lines and glass shine near it
 
     bool moving() const { return flicker > 0.0f || band > 0.0f || noise > 0.0f || wobble > 0.0f || flames > 0.0f; }
     bool any() const {
         return moving() || scanlines > 0.0f || glow > 0.0f || corners > 0.0f || curve > 0.0f || stripes > 0.0f ||
-               fringes > 0.0f || shine > 0.0f || frost > 0.0f || cracks > 0.0f || afterglow > 0.0f || switch_on > 0.0f;
+               fringes > 0.0f || shine > 0.0f || frost > 0.0f || cracks > 0.0f || shade > 0.0f ||
+               glint > 0.0f || mouse_light > 0.0f || afterglow > 0.0f || switch_on > 0.0f;
     }
     bool operator==(const Effects&) const = default;
 

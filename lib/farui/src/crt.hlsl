@@ -26,12 +26,22 @@ cbuffer Crt : register(b0) {
     float2 hit;        // where, as a part of the window
     float2 pixel;      // what is one pixel without scaling, as a part of the window
     float  aspect;     // how much wider than high the window is
-    float  unused;
+    float  shade;
+    float2 lamp;       // where the mouse is, as a part of the window
+    float  lit;        // how bright the lamp is
+    int    box_count;
+    float4 focus;      // left, top, right and bottom, in pixels without scaling; also the boxes
+    float4 boxes[4];   // what is raised, from the lowest to the highest
+    float4 falls[4];   // x and y: how far the shadow of each is from it
+    float  glint_at;   // from 0 to 1 over the focus
+    float  glint;
+    float2 unused;
 };
 
 Texture2D    source : register(t0);
 Texture2D    light : register(t1);
 Texture2D    heat : register(t2);
+Texture2D    drawn_lines : register(t3);
 SamplerState linear_clamp : register(s0);
 
 struct Pixel {
@@ -163,6 +173,21 @@ float shine_at(float2 uv, float tilt) {
     return (0.35 + bands) * (1 - 0.85 * uv.y);
 }
 
+bool is_in(float2 at, float4 box) {
+    return all(at >= box.xy) && all(at < box.zw);
+}
+
+// A higher box hides the shadows of the lower ones.
+float shadow_at(float2 at) {
+    float dark = 0;
+    [loop] for (int i = 0; i < box_count; ++i) {
+        float2 middle = (boxes[i].xy + boxes[i].zw) * 0.5 + falls[i].xy;
+        float2 out_by = max(abs(at - middle) - (boxes[i].zw - boxes[i].xy) * 0.5 + 5, 0);
+        dark = is_in(at, boxes[i]) ? 0 : max(dark, 1 - smoothstep(0, 22, length(out_by)));
+    }
+    return dark;
+}
+
 float4 screen(Pixel p) : SV_Target {
     int2   at = int2(p.at.xy);
     float2 uv = p.uv;
@@ -230,6 +255,24 @@ float4 screen(Pixel p) : SV_Target {
 
     c = 1 - (1 - saturate(c)) * (1 - glow * light.SampleLevel(linear_clamp, uv, 0).rgb);
 
+    c *= 1 - shade * 0.75 * shadow_at(uv / pixel);
+
+    if (glint > 0 && glint_at < 1 && is_in(uv / pixel, focus)) {
+        float2 size = focus.zw - focus.xy, in_it = uv / pixel - focus.xy;
+        float  wide = 9 + size.x * 0.02;
+        float  from = in_it.x + in_it.y * 0.6 - lerp(-2 * wide, size.x + size.y * 0.6 + 2 * wide, glint_at);
+        c += glint * exp(-from * from / (wide * wide)) * (0.2 + 0.6 * c);
+    }
+
+    float near_lamp = 0, under_lamp = 0;
+    if (lit > 0) {
+        float2 to_lamp = (p.uv - lamp) / pixel;
+        near_lamp = lit * exp(-dot(to_lamp, to_lamp) / (150.0 * 150.0));
+        under_lamp = lit * exp(-dot(to_lamp, to_lamp) / (45.0 * 45.0));
+        c = c * (1 + 0.45 * near_lamp) + 0.04 * near_lamp * float3(1, 0.95, 0.85);
+        c = lerp(c, 1, 0.6 * near_lamp * drawn_lines.SampleLevel(linear_clamp, uv, 0).r);
+    }
+
     if (noise > 0) c += noise * 0.22 * (random(float2(at) + frac(floor(time * 30) * 0.618034) * 97) - 0.5) * (0.35 + c);
     if (band > 0) {
         float away = frac(uv.y - time * 0.125 + 0.5) - 0.5;
@@ -245,6 +288,7 @@ float4 screen(Pixel p) : SV_Target {
     }
     if (shine > 0) {
         c += shine * 0.16 * shine_at(p.uv, tilt * 0.5 * cracks) * float3(0.9, 0.96, 1);
+        c += shine * 0.2 * under_lamp;
         float2 from = p.uv / pixel, to = (1 - p.uv) / pixel; // its edge is cut: light above and left, dark below
         c += shine * 0.45 * saturate(1.5 - min(from.x, from.y) * 0.6) * (1 - 0.6 * p.uv.x);
         c *= 1 - shine * 0.6 * saturate(1.5 - min(to.x, to.y) * 0.6);
@@ -253,7 +297,7 @@ float4 screen(Pixel p) : SV_Target {
         c *= 1 + cracks * tilt * 0.7;
         c += cracks * 0.05 * saturate(tilt * 2) * (shard.id.x >= 0);
         c *= 1 - cracks * 0.45 * shard.shade;
-        c = lerp(c, float3(0.8, 0.88, 0.92), saturate(cracks * 1.2) * max(shard.seam * (0.45 + 0.55 * random(shard.id + 4.2)), shard.dust));
+        c = lerp(c, float3(0.8, 0.88, 0.92) * (1 + 0.25 * near_lamp), saturate(cracks * 1.2) * max(shard.seam * (0.45 + 0.55 * random(shard.id + 4.2)), shard.dust));
     }
 
     float2 d = p.uv * 2 - 1;

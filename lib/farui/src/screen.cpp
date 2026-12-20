@@ -3,6 +3,7 @@
 
 #include <dwrite_1.h>
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace farui {
@@ -63,6 +64,8 @@ void Screen::resize(int cols, int rows) {
 
 void Screen::clear(uint32_t fg, uint32_t bg) {
     std::fill(cells_.begin(), cells_.end(), Cell{ .fg = fg, .bg = bg });
+    raised_.clear();
+    focus_ = {};
 }
 
 Cell* Screen::cell(int x, int y) {
@@ -256,10 +259,14 @@ bool Canvas::draw_cell_shape(char32_t ch, int x, int y, uint32_t rgb) {
 void Canvas::draw_screen(const Screen& screen) {
     if (!rt_ || cell_size().w <= 0) return;
     const int w = cell_.w, h = cell_.h;
-    if (crt_ && theme_.effects.flames > 0.0f) {
+    if (crt_) {
         D2D1_MATRIX_3X2_F at;
         rt_->GetTransform(&at);
         origin_ = { std::lround(at._31), std::lround(at._32) };
+        raised_ = screen.raised();
+        if (std::exchange(focus_, screen.focus()) != screen.focus()) glinting_ = true;
+    }
+    if (crt_ && needs_lines()) {
         burning_.clear();
         for (int y = 0; y < screen.rows(); ++y) {
             for (int x = 0; x < screen.cols(); ++x) {
