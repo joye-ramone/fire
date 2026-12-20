@@ -76,6 +76,12 @@ if(FARUI_BUILD_EXAMPLES)
         target_compile_options(farui_demo PRIVATE /W4 /utf-8 /EHsc)
     endif()
 
+    add_executable(farui_effects WIN32 examples/effects.cpp)
+    target_link_libraries(farui_effects PRIVATE farui)
+    if(MSVC)
+        target_compile_options(farui_effects PRIVATE /W4 /utf-8 /EHsc)
+    endif()
+
     add_executable(farui_controls WIN32 examples/controls.cpp)
     target_link_libraries(farui_controls PRIVATE farui)
     if(MSVC)

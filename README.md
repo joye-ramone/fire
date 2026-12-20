@@ -20,7 +20,7 @@ An ultra-lightweight, native C++20 Windows launcher inspired by **Alfred** and s
 
 ## Architecture
 
-- **`lib/farui/`** — Standalone reusable Far Manager–style text UI library for Win32 + Direct2D/DirectWrite. Every window is a `Screen` of characters, as in a console, and is as large as its columns and rows; only images are drawn in pixels. `Window` (`Popup` / `SidePanel` / resizable `App`), `CharWindow` (a window sized by its content), `Form` (dialogs: check boxes, radio buttons, fields, hotkeys, lists, buttons), `TextEdit`, `DropList`, `ListBox` (a list or table with keys, mouse and scrollbar), `ScrollBar`, `TabBar`, `ListView`, `TableView`, `TextViewer` (scrolling, wrapping, finding, copying), `KeyValueList`, `StatusBar`, `Question` (message boxes), `PopupWindow`, `Theme`, `Effects` (an old monitor: scanlines, glow, curved glass, flicker, afterglow, burning frames, neon frames, broken glass; also soft shadows, a glint on the focus, a lamp, a trail and a lens at the mouse, waves from a click, drawn with Direct3D 11 shaders; off unless the theme has them). Zero external dependencies.
+- **`lib/farui/`** — Standalone reusable Far Manager–style text UI library for Win32 + Direct2D/DirectWrite. Every window is a `Screen` of characters, as in a console, and is as large as its columns and rows; only images are drawn in pixels. `Window` (`Popup` / `SidePanel` / resizable `App`), `CharWindow` (a window sized by its content), `Form` (dialogs: check boxes, radio buttons, fields, hotkeys, lists, buttons), `TextEdit`, `DropList`, `ListBox` (a list or table with keys, mouse and scrollbar), `ScrollBar`, `TabBar`, `ListView`, `TableView`, `TextViewer` (scrolling, wrapping, finding, copying), `KeyValueList`, `StatusBar`, `Question` (message boxes), `PopupWindow`, `Theme`, `Effects` (an old monitor: scanlines, glow, curved glass, flicker, afterglow, burning frames, neon frames, broken glass; also soft shadows, a glint on the focus, a lamp, a trail and a lens at the mouse, waves from a click, drawn with Direct3D 11 shaders; off unless the theme has them; see the [guide](lib/farui/docs/effects.md)). Zero external dependencies.
 - **`src/`** — Fire launcher engine: config, multi-word + 1-typo fuzzy matcher, persistent frecency & clipboard history, async non-blocking sources, Core Audio controls, Window Tiling, calculator/converter, and Win32 execution.
 - **`third_party/ghupdate`** — Finds, downloads and installs a release from GitHub (unmodified, MIT licence).
 
@@ -136,12 +136,13 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-**Optional — Build the standalone `farui` demos (`farui_demo`: `WindowMode::App`, `TableView`, `KeyValueList`, `Question`; `farui_controls`: Far dialogs on a character grid, sized by their font):**
+**Optional — Build the standalone `farui` demos (`farui_demo`: `WindowMode::App`, `TableView`, `KeyValueList`, `Question`; `farui_controls`: Far dialogs on a character grid, sized by their font; `farui_effects`: the smallest window with effects):**
 ```bat
 cmake -S . -B build -DFARUI_BUILD_EXAMPLES=ON
-cmake --build build --target farui_demo farui_controls
+cmake --build build --target farui_demo farui_controls farui_effects
 build\lib\farui\farui_demo.exe
 build\lib\farui\farui_controls.exe
+build\lib\farui\farui_effects.exe
 ```
 
 ### Runtime Files (in `out\`)
