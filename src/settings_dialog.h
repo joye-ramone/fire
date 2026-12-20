@@ -45,7 +45,7 @@ private:
     farui::Form           form_;
     farui::CharWindow     win_;
     farui::Theme          theme_;
-    farui::Effects        crt_; // what the theme gets when they are switched on
+    EffectSettings        effects_;
     std::wstring          config_path_;
     std::function<void()> on_saved_;
     std::function<void()> on_edit_ini_;

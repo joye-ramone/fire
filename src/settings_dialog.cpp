@@ -14,14 +14,13 @@ namespace {
 
 constexpr const wchar_t* kPresetKeys[4] = { L"far-black", L"far-navy", L"amber", L"green" };
 
-constexpr const wchar_t* kEffectsKey = L"crt_effects"; // in fire.ini
-
 // Of the controls
 enum Id {
     kPreset = 1, // and the next three
     kHotkey = 10, kFont, kFontSize, kWidth, kMaxRows, kDetailCol,
     kSave = 20, kEditIni, kCancel,
     kChecks = 100,
+    kOldMonitor = 200, kSoftShade, kFocusGlint, kMouseLight,
 };
 
 int detect_preset(const Theme& t) {
@@ -129,21 +128,30 @@ void SettingsDialog::build_form(const AppConfig& cfg) {
         { L"&Always On Top",          L"always_on_top",       cfg.always_on_top },
         { L"&Quick Tab Prefixes",     L"enable_tab_prefixes", cfg.enable_tab_prefixes },
         { L"&Daily Update Check",     L"check_updates",       cfg.check_updates.value_or(false) },
-        { L"Old Monitor Effects",     kEffectsKey,            cfg.crt_effects },
     });
-    crt_ = cfg.crt;
-    f.line(kRight, 11, kColumn, L"Layout");
-    f.label(kRight, 12, L"Width (px):");
-    number(kWidth, L"width", 60, 12, 13, cfg.width, 420, 1600, 40);
-    f.label(kRight, 13, L"Max Rows:");
-    number(kMaxRows, L"max_visible", 60, 13, 13, cfg.max_visible, 5, 30, 1);
-    f.label(kRight, 14, L"Detail Col:");
-    number(kDetailCol, L"detail_col", 60, 14, 13, cfg.detail_col, 100, 600, 20);
+    f.line(kRight, 10, kColumn, L"Layout");
+    f.label(kRight, 11, L"Width (px):");
+    number(kWidth, L"width", 60, 11, 13, cfg.width, 420, 1600, 40);
+    f.label(kRight, 12, L"Max Rows:");
+    number(kMaxRows, L"max_visible", 60, 12, 13, cfg.max_visible, 5, 30, 1);
+    f.label(kRight, 13, L"Detail Col:");
+    number(kDetailCol, L"detail_col", 60, 13, 13, cfg.detail_col, 100, 600, 20);
 
-    f.line(15);
-    f.button(kSave, 16, L"Sa&ve", true);
-    f.button(kEditIni, 16, L"Edit INI");
-    f.button(kCancel, 16, L"Cancel");
+    effects_ = cfg.effects;
+    auto effect = [&](int id, int x, int y, const wchar_t* label, const wchar_t* key, bool on) {
+        f.check(id, x, y, label, on);
+        checks_.push_back({ id, key, on });
+    };
+    f.line(0, 15, kWhole, L"Effects");
+    effect(kOldMonitor, 0, 16, L"Old Monitor", L"crt_effects", cfg.effects.crt);
+    effect(kSoftShade, 0, 17, L"Soft Shade Under Dialogs", L"soft_shade", cfg.effects.soft_shade);
+    effect(kFocusGlint, kRight, 16, L"Glint on the Focus", L"focus_glint", cfg.effects.focus_glint);
+    effect(kMouseLight, kRight, 17, L"Light at the Mouse", L"mouse_light", cfg.effects.mouse_light);
+
+    f.line(18);
+    f.button(kSave, 19, L"Sa&ve", true);
+    f.button(kEditIni, 19, L"Edit INI");
+    f.button(kCancel, 19, L"Cancel");
 
     f.on_change = [this](farui::Control& c) { on_change(c); };
     f.on_button = [this](farui::Control& c) { on_button(c.id); };
@@ -235,8 +243,12 @@ void SettingsDialog::on_change(farui::Control& c) {
         theme_.font_name = c.list.items[c.list.current_item()];
     } else if (c.id == kFontSize) {
         theme_.font_size = static_cast<float>(c.value);
-    } else if (std::any_of(checks_.begin(), checks_.end(), [&](const auto& i) { return i.id == c.id && i.key == kEffectsKey; })) {
-        theme_.effects = c.checked ? crt_ : farui::Effects{};
+    } else if (c.id >= kOldMonitor) {
+        effects_.crt = form_.get(kOldMonitor).checked;
+        effects_.soft_shade = form_.get(kSoftShade).checked;
+        effects_.focus_glint = form_.get(kFocusGlint).checked;
+        effects_.mouse_light = form_.get(kMouseLight).checked;
+        theme_.effects = effects_.wanted();
     } else {
         return;
     }

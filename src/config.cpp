@@ -239,9 +239,16 @@ AppConfig load_config(const std::wstring& path) {
             } else if (lk == L"detail_col") {
                 try { cfg.detail_col = std::clamp(std::stoi(val), 100, 600); } catch (...) {}
             } else if (lk == L"crt_effects") {
-                cfg.crt_effects = parse_bool(val, cfg.crt_effects);
+                cfg.effects.crt = parse_bool(val, cfg.effects.crt);
+            } else if (lk == L"soft_shade") {
+                cfg.effects.soft_shade = parse_bool(val, cfg.effects.soft_shade);
+            } else if (lk == L"focus_glint") {
+                cfg.effects.focus_glint = parse_bool(val, cfg.effects.focus_glint);
+            } else if (lk == L"mouse_light") {
+                cfg.effects.mouse_light = parse_bool(val, cfg.effects.mouse_light);
             } else if (lk == L"crt_scanlines" || lk == L"crt_glow" || lk == L"crt_corners") {
-                float& part = lk == L"crt_scanlines" ? cfg.crt.scanlines : lk == L"crt_glow" ? cfg.crt.glow : cfg.crt.corners;
+                farui::Effects& crt = cfg.effects.crt_strength;
+                float& part = lk == L"crt_scanlines" ? crt.scanlines : lk == L"crt_glow" ? crt.glow : crt.corners;
                 try { part = static_cast<float>(std::clamp(std::stoi(val), 0, 100)) / 100.0f; } catch (...) {}
             } else if (lk == L"hotkey") {
                 farui::parse_hotkey(val, cfg.hotkey);

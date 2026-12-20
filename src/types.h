@@ -152,6 +152,22 @@ struct RepoRule {
 inline constexpr int kMinFontSize = 10;
 inline constexpr int kMaxFontSize = 36;
 
+struct EffectSettings {
+    bool           crt = false; // an old monitor, and how strong it is
+    farui::Effects crt_strength = farui::Effects::crt();
+    bool           soft_shade = false;
+    bool           focus_glint = false;
+    bool           mouse_light = false;
+
+    farui::Effects wanted() const {
+        farui::Effects e = crt ? crt_strength : farui::Effects{};
+        if (soft_shade) e.shade = 0.8f;
+        if (focus_glint) e.glint = 0.7f;
+        if (mouse_light) e.mouse_light = 0.7f;
+        return e;
+    }
+};
+
 struct AppConfig {
     std::wstring font_name     = L"Consolas";
     float        font_size     = 18.0f;
@@ -177,8 +193,7 @@ struct AppConfig {
     bool         show_selected_icon = true;
     bool         always_on_top     = true;
     bool         enable_tab_prefixes = true;
-    bool         crt_effects       = false;
-    farui::Effects crt = farui::Effects::crt(); // how strong they are
+    EffectSettings effects;
     std::optional<bool> check_updates; // look for a new version once a day; not set: ask
     int          everything_max    = 200;
     int          everything_min_len = 2;
