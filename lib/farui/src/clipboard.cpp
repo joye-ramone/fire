@@ -21,12 +21,13 @@ bool set_clipboard_text(HWND owner, std::wstring_view text) {
     return false;
 }
 
-std::wstring get_clipboard_text(HWND owner) {
+std::wstring get_clipboard_text(HWND owner, size_t max_size) {
     std::wstring text;
-    if (!OpenClipboard(owner)) return text;
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(owner)) return text;
     if (HANDLE mem = GetClipboardData(CF_UNICODETEXT)) {
         if (auto* from = static_cast<const wchar_t*>(GlobalLock(mem))) {
-            text.assign(from, wcsnlen(from, GlobalSize(mem) / sizeof(wchar_t)));
+            size_t size = wcsnlen(from, GlobalSize(mem) / sizeof(wchar_t));
+            if (size <= max_size) text.assign(from, size);
             GlobalUnlock(mem);
         }
     }

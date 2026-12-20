@@ -1,6 +1,7 @@
 ﻿#include "ui.h"
 #include "calc.h"
 #include "config.h"
+#include "farui/clipboard.h"
 #include "fuzzy.h"
 #include "launcher.h"
 #include "sources.h"
@@ -22,6 +23,7 @@ namespace {
 
 constexpr wchar_t kWndClassName[]    = L"FireLauncherWindowClass";
 constexpr int     kHotkeyId          = 1;
+constexpr size_t  kMaxClipChars      = 65535; // longer texts are not kept in the clipboard history
 constexpr UINT    kMsgTray           = WM_APP + 10;
 constexpr UINT    kMsgShowPopup      = WM_APP + 11;
 constexpr UINT    kMsgIndexReady     = WM_APP + 12;
@@ -1717,21 +1719,7 @@ void LauncherWindow::maybe_load_more_everything() {
 
 void LauncherWindow::capture_clipboard_text() {
     if (!config_.enable_clipboard) return;
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
-    if (!OpenClipboard(hwnd())) return;
-
-    std::wstring text;
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    if (h) {
-        const wchar_t* ptr = static_cast<const wchar_t*>(GlobalLock(h));
-        if (ptr) {
-            size_t len = wcsnlen(ptr, 65536);
-            if (len > 0 && len < 65536) text.assign(ptr, len);
-            GlobalUnlock(h);
-        }
-    }
-    CloseClipboard();
-
+    std::wstring text = farui::get_clipboard_text(hwnd(), kMaxClipChars);
     bool any_non_ws = false;
     for (wchar_t c : text) {
         if (!iswspace(c)) { any_non_ws = true; break; }
@@ -2238,32 +2226,20 @@ void LauncherWindow::on_keydown(WPARAM vk, bool is_syskey, bool is_repeat) {
             } else if ((ctrl && vk == 'V') ||
                        (vk == VK_INSERT && ((GetKeyState(VK_SHIFT) & 0x8000) != 0))) {
                 bool append = ctrl && vk == 'V' && ((GetKeyState(VK_SHIFT) & 0x8000) != 0);
-                if (OpenClipboard(hwnd())) {
-                    std::wstring pasted;
-                    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-                    if (h) {
-                        const wchar_t* txt = static_cast<const wchar_t*>(GlobalLock(h));
-                        if (txt) {
-                            for (const wchar_t* p = txt; *p && pasted.size() < 512; ++p) {
-                                if (*p == L'\r' || *p == L'\n' || *p == L'\t') {
-                                    if (!pasted.empty() && pasted.back() != L' ') pasted.push_back(L' ');
-                                } else {
-                                    pasted.push_back(*p);
-                                }
-                            }
-                            GlobalUnlock(h);
-                        }
-                    }
-                    CloseClipboard();
-                    while (!pasted.empty() && iswspace(pasted.front())) pasted.erase(pasted.begin());
-                    while (!pasted.empty() && iswspace(pasted.back())) pasted.pop_back();
-                    if (!pasted.empty()) {
-                        if (append) query_ += pasted;
-                        else query_ = std::move(pasted);
-                        trigger_everything_if_needed();
-                        rebuild_matches();
-                        sync_view();
-                    }
+                std::wstring pasted; // on one line
+                for (wchar_t c : farui::get_clipboard_text(hwnd())) {
+                    if (pasted.size() >= 512) break;
+                    if (c != L'\r' && c != L'\n' && c != L'\t') pasted.push_back(c);
+                    else if (!pasted.empty() && pasted.back() != L' ') pasted.push_back(L' ');
+                }
+                while (!pasted.empty() && iswspace(pasted.front())) pasted.erase(pasted.begin());
+                while (!pasted.empty() && iswspace(pasted.back())) pasted.pop_back();
+                if (!pasted.empty()) {
+                    if (append) query_ += pasted;
+                    else query_ = std::move(pasted);
+                    trigger_everything_if_needed();
+                    rebuild_matches();
+                    sync_view();
                 }
             }
             return;

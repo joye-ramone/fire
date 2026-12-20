@@ -1,5 +1,6 @@
 #include "launcher.h"
 #include "calc.h"
+#include "farui/clipboard.h"
 
 #include <windows.h>
 #include <endpointvolume.h>
@@ -23,23 +24,7 @@ namespace fire {
 namespace {
 
 void copy_text_to_clipboard(const std::wstring& text) {
-    if (!OpenClipboard(nullptr)) return;
-    EmptyClipboard();
-    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (mem) {
-        void* dst = GlobalLock(mem);
-        if (dst) {
-            memcpy(dst, text.c_str(), bytes);
-            GlobalUnlock(mem);
-            if (!SetClipboardData(CF_UNICODETEXT, mem)) {
-                GlobalFree(mem);
-            }
-        } else {
-            GlobalFree(mem);
-        }
-    }
-    CloseClipboard();
+    farui::set_clipboard_text(nullptr, text);
 }
 
 std::wstring lower_ext(const std::wstring& path) {
@@ -380,19 +365,7 @@ SpecialAction execute_item(const Item& item, bool run_as_admin, int volume_step)
             return SpecialAction::None;
         }
         if (item.target.rfind(L"tf:", 0) == 0) {
-            std::wstring clip_text;
-            if (OpenClipboard(nullptr)) {
-                HANDLE h = GetClipboardData(CF_UNICODETEXT);
-                if (h) {
-                    const wchar_t* ptr = static_cast<const wchar_t*>(GlobalLock(h));
-                    if (ptr) {
-                        clip_text.assign(ptr);
-                        GlobalUnlock(h);
-                    }
-                }
-                CloseClipboard();
-            }
-            if (auto out = apply_text_transform(item.target, clip_text)) {
+            if (auto out = apply_text_transform(item.target, farui::get_clipboard_text(nullptr))) {
                 copy_text_to_clipboard(*out);
             }
             return SpecialAction::None;
