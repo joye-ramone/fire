@@ -37,6 +37,7 @@ constexpr Part kParts[] = { // in three groups: they stand still, they move, the
     { L"Color s&tripes:",  &Effects::stripes },   { L"Color fr&inges:", &Effects::fringes },
     { L"&Polished glass:", &Effects::shine },     { L"Ic&y edges:",     &Effects::frost },
     { L"Crac&ks:",         &Effects::cracks },    { L"Soft shade:",      &Effects::shade },
+    { L"Line bloom:",      &Effects::bloom },
     { L"&Flicker:",        &Effects::flicker },   { L"&Rolling band:",  &Effects::band },
     { L"&Noise:",          &Effects::noise },     { L"&Wobble:",        &Effects::wobble },
     { L"Afterg&low:",      &Effects::afterglow }, { L"Switc&h-on:",     &Effects::switch_on },
@@ -47,7 +48,7 @@ constexpr Part kParts[] = { // in three groups: they stand still, they move, the
     { L"Gliding focus:",   &Effects::glide },
 };
 
-constexpr int kStillParts = 10, kMovingParts = 7, kReactingRows = 4;
+constexpr int kStillParts = 11, kMovingParts = 7, kReactingRows = 4;
 
 struct Look {
     const wchar_t* name;
@@ -71,6 +72,7 @@ const Look kLooks[] = {
     { L"Playful", { .glow = 0.3f, .shade = 0.8f, .mouse_light = 0.5f, .ripple = 0.8f, .trail = 0.7f, .glide = 0.9f } },
     { L"Card", { .glow = 0.3f, .shine = 0.5f, .shade = 0.8f, .mouse_light = 0.6f, .tilt = 0.9f, .glide = 0.7f } },
     { L"Reader", { .shade = 0.6f, .lens = 0.8f, .glide = 0.6f } },
+    { L"Neon", { .glow = 0.3f, .corners = 0.3f, .shade = 0.8f, .bloom = 0.8f, .glint = 0.6f, .glide = 0.7f } },
 };
 
 // A text that can be scrolled, wrapped and searched, and that grows.

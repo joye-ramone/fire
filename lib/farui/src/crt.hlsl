@@ -43,12 +43,16 @@ cbuffer Crt : register(b0) {
     float4 gliding;    // where it is
     float4 waves[4];   // x and y in pixels without scaling, and how old: from 0 to 1
     float4 tail[8];    // the same for the light behind the mouse, from its head
+    float2 bloom_step; // one pixel of the bloom, as a part of its picture
+    float  bloom_wide; // how far it goes, in its pixels
+    float  bloom;
 };
 
 Texture2D    source : register(t0);
 Texture2D    light : register(t1);
 Texture2D    heat : register(t2);
 Texture2D    drawn_lines : register(t3);
+Texture2D    halo : register(t4);
 SamplerState linear_clamp : register(s0);
 
 struct Pixel {
@@ -84,6 +88,37 @@ float4 blur(float2 uv, float2 direction, bool only_bright) {
 
 float4 blur_across(Pixel p) : SV_Target { return blur(p.uv, float2(blur_step.x, 0), true); }
 float4 blur_down(Pixel p) : SV_Target { return blur(p.uv, float2(0, blur_step.y), false); }
+
+// The lines alone, in their colors. One pixel is the middle of 4 by 4, so that thin lines count the same
+// wherever they are.
+float4 bloom_lines(Pixel p) : SV_Target {
+    int2   from = int2(p.at.xy) * 4;
+    float3 sum = 0;
+    [unroll] for (int y = 0; y < 4; ++y) {
+        [unroll] for (int x = 0; x < 4; ++x) {
+            int3 at = int3(from + int2(x, y), 0);
+            sum += source.Load(at).rgb * drawn_lines.Load(at).r;
+        }
+    }
+    return float4(sum / 16, 1);
+}
+
+// Strong at the line and with a long way to nothing, unlike the glow.
+float4 spread(float2 uv, float2 direction) {
+    int    reach = clamp((int)ceil(bloom_wide * 5), 2, 32);
+    float3 sum = 0;
+    float  weights = 0;
+    [loop] for (int i = -reach; i <= reach; ++i) {
+        float far = i / bloom_wide, end = (float)i / (reach + 1);
+        float w = (1 - end * end) * (1 - end * end) / (1 + far * far);
+        sum += w * source.SampleLevel(linear_clamp, uv + direction * i, 0).rgb;
+        weights += w;
+    }
+    return float4(sum / weights, 1);
+}
+
+float4 bloom_across(Pixel p) : SV_Target { return spread(p.uv, float2(bloom_step.x, 0)); }
+float4 bloom_down(Pixel p) : SV_Target { return spread(p.uv, float2(0, bloom_step.y)); }
 
 float random(float2 v) {
     return frac(sin(dot(v, float2(12.9898, 78.233))) * 43758.5453);
@@ -302,6 +337,11 @@ float4 screen(Pixel p) : SV_Target {
     c = 1 - (1 - saturate(c)) * (1 - glow * light.SampleLevel(linear_clamp, uv, 0).rgb);
 
     c *= 1 - shade * 0.75 * shadow_at(uv / pixel);
+
+    if (bloom > 0) { // the line itself gets nearly white, as a lamp is
+        c = lerp(c, 1, 0.5 * bloom * drawn_lines.SampleLevel(linear_clamp, uv, 0).r);
+        c = 1 - (1 - saturate(c)) * exp(-6 * bloom * halo.SampleLevel(linear_clamp, uv, 0).rgb);
+    }
 
     if (glint > 0 && glint_at < 1 && is_in(uv / pixel, focus)) {
         float2 size = focus.zw - focus.xy, in_it = uv / pixel - focus.xy;

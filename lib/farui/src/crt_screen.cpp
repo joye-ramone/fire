@@ -1,5 +1,8 @@
 #include "crt_screen.h"
 
+#include "crt_bloom_across.h"
+#include "crt_bloom_down.h"
+#include "crt_bloom_lines.h"
 #include "crt_blur_across.h"
 #include "crt_blur_down.h"
 #include "crt_burn.h"
@@ -37,8 +40,9 @@ struct Constants { // cbuffer Crt
     Box   gliding;
     float waves[Moment::kWaves][4];
     float tail[Moment::kTail][4];
+    float bloom_step_x, bloom_step_y, bloom_wide, bloom;
 };
-static_assert(sizeof(Constants) == 528);
+static_assert(sizeof(Constants) == 544);
 
 constexpr float kMostCurve = 0.16f;
 
@@ -75,7 +79,7 @@ struct Gpu {
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGIFactory>        factory;
     ComPtr<ID3D11VertexShader>  corner;
-    ComPtr<ID3D11PixelShader>   blur_across, blur_down, burn, trail, screen;
+    ComPtr<ID3D11PixelShader>   blur_across, blur_down, burn, trail, screen, bloom_lines, bloom_across, bloom_down;
     ComPtr<ID3D11Buffer>        constants;
     ComPtr<ID3D11SamplerState>  sampler;
 
@@ -133,6 +137,9 @@ bool Gpu::create() {
            SUCCEEDED(device->CreatePixelShader(g_crt_blur_across, sizeof(g_crt_blur_across), nullptr, blur_across.GetAddressOf())) &&
            SUCCEEDED(device->CreatePixelShader(g_crt_blur_down, sizeof(g_crt_blur_down), nullptr, blur_down.GetAddressOf())) &&
            SUCCEEDED(device->CreatePixelShader(g_crt_burn, sizeof(g_crt_burn), nullptr, burn.GetAddressOf())) &&
+           SUCCEEDED(device->CreatePixelShader(g_crt_bloom_lines, sizeof(g_crt_bloom_lines), nullptr, bloom_lines.GetAddressOf())) &&
+           SUCCEEDED(device->CreatePixelShader(g_crt_bloom_across, sizeof(g_crt_bloom_across), nullptr, bloom_across.GetAddressOf())) &&
+           SUCCEEDED(device->CreatePixelShader(g_crt_bloom_down, sizeof(g_crt_bloom_down), nullptr, bloom_down.GetAddressOf())) &&
            SUCCEEDED(device->CreatePixelShader(g_crt_trail, sizeof(g_crt_trail), nullptr, trail.GetAddressOf())) &&
            SUCCEEDED(device->CreatePixelShader(g_crt_screen_ps, sizeof(g_crt_screen_ps), nullptr, screen.GetAddressOf())) &&
            SUCCEEDED(device->CreateBuffer(&buffer, nullptr, constants.GetAddressOf())) &&
@@ -172,18 +179,18 @@ bool CrtScreen::resize(int width, int height) {
     h_ = height;
     gpu_->context->ClearState(); // it may still hold the old ones
     window_.Reset();
-    picture_ = across_ = light_ = lines_ = heat_ = trail_[0] = trail_[1] = {};
+    picture_ = across_ = light_ = lines_ = heat_ = halo_[0] = halo_[1] = trail_[0] = trail_[1] = {};
     has_trail_ = false;
     return SUCCEEDED(chain_->ResizeBuffers(0, static_cast<UINT>(w_), static_cast<UINT>(h_), DXGI_FORMAT_UNKNOWN, 0)) &&
            make_layers();
 }
 
-bool CrtScreen::make(Layer& layer, int width, int height) {
+bool CrtScreen::make(Layer& layer, int width, int height, DXGI_FORMAT format) {
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = static_cast<UINT>(width);
     desc.Height = static_cast<UINT>(height);
     desc.MipLevels = desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     ID3D11Device* device = gpu_->device.Get();
@@ -286,6 +293,16 @@ void CrtScreen::draw(const Effects& effects, float glow_px, int line_px, float f
         k.falls[i][1] = std::lerp(11.0f, y / far_by * fall, k.lit);
     }
 
+    const int  quarter_w = (w_ + 3) / 4, quarter_h = (h_ + 3) / 4;
+    const auto fine = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if (effects.bloom > 0.0f && lines_.view &&
+        (halo_[1].view || (make(halo_[0], quarter_w, quarter_h, fine) && make(halo_[1], quarter_w, quarter_h, fine)))) {
+        k.bloom = strength(effects.bloom);
+        k.bloom_step_x = 1.0f / static_cast<float>(quarter_w);
+        k.bloom_step_y = 1.0f / static_cast<float>(quarter_h);
+        k.bloom_wide = std::max(1.0f, glow_px * 0.5f);
+    }
+
     const bool trails = effects.afterglow > 0.0f && (trail_[0].texture || (make(trail_[0], w_, h_) && make(trail_[1], w_, h_)));
     k.fade = trails && has_trail_ ? strength(now.fade) : 0.0f;
     has_trail_ = trails;
@@ -299,12 +316,12 @@ void CrtScreen::draw(const Effects& effects, float glow_px, int line_px, float f
 
     auto pass = [&](ID3D11PixelShader* shader, ID3D11RenderTargetView* to, int w, int h,
                     ID3D11ShaderResourceView* from, ID3D11ShaderResourceView* light, ID3D11ShaderResourceView* heat = nullptr,
-                    ID3D11ShaderResourceView* lines = nullptr) {
-        ID3D11ShaderResourceView* none[4]{};
-        c->PSSetShaderResources(0, 4, none); // the last target is a source now
+                    ID3D11ShaderResourceView* lines = nullptr, ID3D11ShaderResourceView* halo = nullptr) {
+        ID3D11ShaderResourceView* none[5]{};
+        c->PSSetShaderResources(0, 5, none); // the last target is a source now
         c->OMSetRenderTargets(1, &to, nullptr);
-        ID3D11ShaderResourceView* views[4]{ from, light, heat, lines };
-        c->PSSetShaderResources(0, 4, views);
+        ID3D11ShaderResourceView* views[5]{ from, light, heat, lines, halo };
+        c->PSSetShaderResources(0, 5, views);
         D3D11_VIEWPORT view{ 0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f };
         c->RSSetViewports(1, &view);
         c->PSSetShader(shader, nullptr, 0);
@@ -321,8 +338,14 @@ void CrtScreen::draw(const Effects& effects, float glow_px, int line_px, float f
         pass(gpu_->blur_down.Get(), light_.target.Get(), half_w, half_h, across_.view.Get(), nullptr);
     }
     if (k.flames > 0.0f) pass(gpu_->burn.Get(), heat_.target.Get(), half_w, half_h, lines_.view.Get(), nullptr);
+    if (k.bloom > 0.0f) {
+        pass(gpu_->bloom_lines.Get(), halo_[0].target.Get(), quarter_w, quarter_h, picture_.view.Get(), nullptr, nullptr, lines_.view.Get());
+        pass(gpu_->bloom_across.Get(), halo_[1].target.Get(), quarter_w, quarter_h, halo_[0].view.Get(), nullptr);
+        pass(gpu_->bloom_down.Get(), halo_[0].target.Get(), quarter_w, quarter_h, halo_[1].view.Get(), nullptr);
+    }
     pass(gpu_->screen.Get(), window_.Get(), w_, h_, shown, k.glow > 0.0f ? light_.view.Get() : nullptr,
-         k.flames > 0.0f ? heat_.view.Get() : nullptr, k.lit > 0.0f ? lines_.view.Get() : nullptr);
+         k.flames > 0.0f ? heat_.view.Get() : nullptr, k.lit > 0.0f || k.bloom > 0.0f ? lines_.view.Get() : nullptr,
+         k.bloom > 0.0f ? halo_[0].view.Get() : nullptr);
     c->ClearState();
 }
 

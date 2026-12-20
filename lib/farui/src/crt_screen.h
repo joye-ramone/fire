@@ -43,7 +43,6 @@ struct Moment {
 // Which pixel of the picture curved glass and tilt show at one of the window. For the mouse.
 POINT seen_px(POINT at, int width, int height, const Effects& effects, const Moment& now);
 
-
 // A window's picture on its way to the screen through the shaders in crt.hlsl. All windows share
 // one Direct3D device, which is there only while a window has effects.
 class CrtScreen {
@@ -53,7 +52,7 @@ public:
 
     bool resize(int width, int height); // the old picture must not be in use any more
     Microsoft::WRL::ComPtr<IDXGISurface> picture() const; // to draw on
-    Microsoft::WRL::ComPtr<IDXGISurface> lines(); // for flames and mouse_light: the drawn lines, white on black
+    Microsoft::WRL::ComPtr<IDXGISurface> lines(); // for flames, bloom and mouse_light: the drawn lines, white on black
 
     // glow_px is how far the glow reaches, line_px the height of a scanline, and flame_px of a flame.
     void draw(const Effects& effects, float glow_px, int line_px, float flame_px, const Moment& now = {});
@@ -65,7 +64,7 @@ private:
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   target;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
     };
-    bool make(Layer& layer, int width, int height);
+    bool make(Layer& layer, int width, int height, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM);
     bool make_layers();
 
     std::shared_ptr<Gpu>                           gpu_;
@@ -74,6 +73,7 @@ private:
     Layer                                          picture_;
     Layer                                          across_, light_; // the glow, half as large
     Layer                                          lines_, heat_; // what burns, and the flames, half as large
+    Layer                                          halo_[2]; // the bloom, a quarter as large, in finer steps than colors have
     Layer                                          trail_[2]; // the picture with its afterglow, and the last one
     bool                                           has_trail_ = false;
     int                                            w_ = 0, h_ = 0;

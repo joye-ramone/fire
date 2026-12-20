@@ -15,6 +15,7 @@ struct Effects {
     float frost = 0.0f;     // ice that grows from the edges
     float cracks = 0.0f;    // broken glass; Window::break_glass says where
     float shade = 0.0f;     // a soft shadow under dialogs and lists, instead of Far's flat one
+    float bloom = 0.0f;     // the drawn lines are lit like neon, in their own color; not the text
 
     // With these it draws all the time while it is shown.
     float flicker = 0.0f;
@@ -38,7 +39,7 @@ struct Effects {
     bool follow_mouse() const { return mouse_light > 0.0f || trail > 0.0f || tilt > 0.0f || lens > 0.0f; }
     bool any() const {
         return moving() || scanlines > 0.0f || glow > 0.0f || corners > 0.0f || curve > 0.0f || stripes > 0.0f ||
-               fringes > 0.0f || shine > 0.0f || frost > 0.0f || cracks > 0.0f || shade > 0.0f ||
+               fringes > 0.0f || shine > 0.0f || frost > 0.0f || cracks > 0.0f || shade > 0.0f || bloom > 0.0f ||
                glint > 0.0f || follow_mouse() || ripple > 0.0f || glide > 0.0f || afterglow > 0.0f || switch_on > 0.0f;
     }
     bool operator==(const Effects&) const = default;

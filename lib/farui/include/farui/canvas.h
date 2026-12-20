@@ -85,7 +85,10 @@ private:
     void release_target(); // all but the effects
     bool show_picture(bool changed);
     void draw_burning_lines();
-    bool needs_lines() const { return theme_.effects.flames > 0.0f || theme_.effects.mouse_light > 0.0f; }
+    bool needs_lines() const {
+        const Effects& e = theme_.effects;
+        return e.flames > 0.0f || e.bloom > 0.0f || e.mouse_light > 0.0f;
+    }
     bool lamp_settled() const;
     Box  cell_box(const Cells& c) const;
     void place(Moment& m) const; // the boxes and the focus, in pixels
