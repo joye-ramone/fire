@@ -32,9 +32,13 @@ struct Constants { // cbuffer Crt
     Box   focus;
     Box   boxes[Moment::kBoxes];
     float falls[Moment::kBoxes][4];
-    float glint_at, glint, unused[2];
+    float glint_at, glint, ripple, trail;
+    float lean_x, lean_y, lens, glide;
+    Box   gliding;
+    float waves[Moment::kWaves][4];
+    float tail[Moment::kTail][4];
 };
-static_assert(sizeof(Constants) == 304);
+static_assert(sizeof(Constants) == 528);
 
 constexpr float kMostCurve = 0.16f;
 
@@ -43,11 +47,24 @@ int           g_losses = 0; // of the device, since something was last shown
 
 } // namespace
 
-POINT curved_px(POINT at, int width, int height, float curve) {
-    if (curve <= 0.0f || width <= 0 || height <= 0) return at;
+// How far the picture is turned: to the right and down, when the mouse is there.
+static POINTFLOAT lean_of(const Effects& e, const Moment& now, int width, int height) {
+    const float most = std::clamp(e.tilt, 0.0f, 1.0f) * std::clamp(now.lit, 0.0f, 1.0f) * 0.035f;
+    auto side = [&](float at, int size) { return std::clamp(at / static_cast<float>(size) * 2.0f - 1.0f, -1.0f, 1.0f) * most; };
+    return { side(now.lamp_x, width), side(now.lamp_y, height) };
+}
+
+POINT seen_px(POINT at, int width, int height, const Effects& effects, const Moment& now) {
+    if (width <= 0 || height <= 0) return at;
+    const float curve = std::clamp(effects.curve, 0.0f, 1.0f) * kMostCurve;
+    const POINTFLOAT lean = lean_of(effects, now, width, height);
+    if (curve <= 0.0f && lean.x == 0.0f && lean.y == 0.0f) return at;
     float x = (static_cast<float>(at.x) + 0.5f) / static_cast<float>(width) * 2.0f - 1.0f;
     float y = (static_cast<float>(at.y) + 0.5f) / static_cast<float>(height) * 2.0f - 1.0f;
-    auto bend = [&](float other) { return 1.0f + std::min(curve, 1.0f) * kMostCurve * std::min(other * other, 2.0f); };
+    const float turn = 1.0f + x * lean.x + y * lean.y + std::fabs(lean.x) + std::fabs(lean.y);
+    x *= turn;
+    y *= turn;
+    auto bend = [&](float other) { return 1.0f + curve * std::min(other * other, 2.0f); };
     const float bx = x * bend(y), by = y * bend(x);
     return { static_cast<LONG>(std::floor((bx * 0.5f + 0.5f) * static_cast<float>(width))),
              static_cast<LONG>(std::floor((by * 0.5f + 0.5f) * static_cast<float>(height))) };
@@ -242,6 +259,23 @@ void CrtScreen::draw(const Effects& effects, float glow_px, int line_px, float f
     k.glint_at = strength(now.glint);
     auto scaled = [&](const Box& b) { return Box{ b.left / pixel, b.top / pixel, b.right / pixel, b.bottom / pixel }; };
     k.focus = scaled(now.focus);
+    k.ripple = strength(effects.ripple);
+    k.trail = strength(effects.trail);
+    const POINTFLOAT lean = lean_of(effects, now, w_, h_);
+    k.lean_x = lean.x;
+    k.lean_y = lean.y;
+    k.lens = strength(effects.lens) * strength(now.lit);
+    k.glide = strength(effects.glide) * strength(now.glide);
+    k.gliding = scaled(now.gliding);
+    for (int i = 0; i < Moment::kWaves; ++i) {
+        k.waves[i][0] = now.waves[i].x / pixel;
+        k.waves[i][1] = now.waves[i].y / pixel;
+        k.waves[i][2] = now.waves[i].age;
+    }
+    for (int i = 0; i < Moment::kTail; ++i) {
+        k.tail[i][0] = now.tail[i].x / pixel;
+        k.tail[i][1] = now.tail[i].y / pixel;
+    }
     k.box_count = k.shade > 0.0f ? std::clamp(now.box_count, 0, Moment::kBoxes) : 0;
     for (int i = 0; i < k.box_count; ++i) {
         const Box& b = k.boxes[i] = scaled(now.boxes[i]);

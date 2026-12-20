@@ -7,7 +7,7 @@ cbuffer Crt : register(b0) {
     float  scanlines;
     float  glow;
     float  corners;
-    float  curve;      // how far the glass bends the corners, as curved_px in crt_screen.cpp
+    float  curve;      // how far the glass bends the corners, as seen_px in crt_screen.cpp
     float  stripes;
     float2 fringes;    // at the sides, as a part of the picture
     float  flicker;
@@ -35,7 +35,14 @@ cbuffer Crt : register(b0) {
     float4 falls[4];   // x and y: how far the shadow of each is from it
     float  glint_at;   // from 0 to 1 over the focus
     float  glint;
-    float2 unused;
+    float  ripple;
+    float  mouse_trail;
+    float2 lean;       // how far the picture is turned to the sides and up or down
+    float  lens;
+    float  glide;      // how bright the focus is on its way
+    float4 gliding;    // where it is
+    float4 waves[4];   // x and y in pixels without scaling, and how old: from 0 to 1
+    float4 tail[8];    // the same for the light behind the mouse, from its head
 };
 
 Texture2D    source : register(t0);
@@ -188,6 +195,37 @@ float shadow_at(float2 at) {
     return dark;
 }
 
+// The waves move the picture a bit. z: how much light they catch.
+float3 waves_at(float2 at) {
+    float3 sum = 0;
+    [loop] for (int i = 0; i < 4; ++i) {
+        float age = waves[i].z;
+        if (age >= 1) continue;
+        float2 d = at - waves[i].xy;
+        float  r = max(length(d), 0.01);
+        float  off = r - (1 - (1 - age) * (1 - age)) * 230;
+        float  high = exp(-off * off / 420) * (1 - age) * saturate(r / 12);
+        sum += float3(d / r * sin(off * 0.16) * high * 7, high * (0.5 + 0.5 * sin(off * 0.16 + 1.2)));
+    }
+    return sum;
+}
+
+// A tail that gets thinner, with sparks.
+float tail_at(float2 at) {
+    float light = 0;
+    [loop] for (int i = 0; i < 7; ++i) {
+        float2 a = tail[i].xy, b = tail[i + 1].xy, ab = b - a;
+        float  len = length(ab);
+        float  along = saturate(dot(at - a, ab) / max(len * len, 0.01));
+        float  left = 1 - (i + along) / 7;
+        float  away = length(at - a - ab * along) / (1 + 8 * left);
+        float  moving = saturate(len / 5); // one that has come to the mouse is nothing
+        light = max(light, moving * left * (exp(-away * away) + 0.25 * exp(-away * away * 0.12)));
+    }
+    float spark = random(floor(at / 2) + floor(time * 24) * 0.37);
+    return light * (0.75 + 1.1 * smoothstep(0.9, 1, spark));
+}
+
 float4 screen(Pixel p) : SV_Target {
     int2   at = int2(p.at.xy);
     float2 uv = p.uv;
@@ -202,8 +240,16 @@ float4 screen(Pixel p) : SV_Target {
         inside = all(abs(uv - 0.5) <= 0.5);
         flash = (1 - power) * (1 - power);
     }
-    if (curve > 0) {
+    if (lens > 0) {
+        float2 d = (p.uv - lamp) / pixel;
+        float  in_lens = saturate(1 - dot(d, d) / (75.0 * 75.0));
+        uv -= (p.uv - lamp) * lens * 0.35 * in_lens * in_lens;
+    }
+    float3 wave = ripple > 0 ? waves_at(p.uv / pixel) * ripple : 0;
+    uv += wave.xy * pixel;
+    if (curve > 0 || any(lean != 0)) { // as seen_px in crt_screen.cpp
         float2 d = uv * 2 - 1;
+        d *= 1 + dot(d, lean) + abs(lean.x) + abs(lean.y); // never larger than the window
         d *= 1 + curve * d.yx * d.yx;
         uv = d * 0.5 + 0.5;
         float2 edge = (1 - abs(d)) / max(fwidth(d), 1e-5);
@@ -228,7 +274,7 @@ float4 screen(Pixel p) : SV_Target {
     if (ice > 0) uv += (float2(random(float2(at)), random(float2(at) + 19)) - 0.5) * pixel * 4 * ice;
 
     float3 c;
-    if (cracks > 0 || frost > 0 || curve > 0 || wobble.x > 0 || fringes.x > 0 || power < 1) {
+    if (cracks > 0 || frost > 0 || curve > 0 || ripple > 0 || lens > 0 || any(lean != 0) || wobble.x > 0 || fringes.x > 0 || power < 1) {
         float2 apart = (uv * 2 - 1) * fringes;
         c.r = source.SampleLevel(linear_clamp, uv + apart, 0).r;
         c.g = source.SampleLevel(linear_clamp, uv, 0).g;
@@ -264,6 +310,13 @@ float4 screen(Pixel p) : SV_Target {
         c += glint * exp(-from * from / (wide * wide)) * (0.2 + 0.6 * c);
     }
 
+    if (glide > 0) {
+        float2 at_px = uv / pixel, in_by = min(at_px - gliding.xy, gliding.zw - at_px);
+        float  depth = min(in_by.x, in_by.y);
+        c += glide * (depth >= 0 ? 0.12 + 0.5 * exp(-depth * 0.7) : 0.35 * exp(depth * 0.35)) * float3(0.8, 0.95, 1);
+    }
+    c += wave.z * 0.35 * (0.15 + c);
+
     float near_lamp = 0, under_lamp = 0;
     if (lit > 0) {
         float2 to_lamp = (p.uv - lamp) / pixel;
@@ -272,6 +325,8 @@ float4 screen(Pixel p) : SV_Target {
         c = c * (1 + 0.45 * near_lamp) + 0.04 * near_lamp * float3(1, 0.95, 0.85);
         c = lerp(c, 1, 0.6 * near_lamp * drawn_lines.SampleLevel(linear_clamp, uv, 0).r);
     }
+
+    if (mouse_trail > 0) c = 1 - (1 - saturate(c)) * (1 - mouse_trail * saturate(tail_at(p.uv / pixel)) * float3(0.45, 0.85, 1));
 
     if (noise > 0) c += noise * 0.22 * (random(float2(at) + frac(floor(time * 30) * 0.618034) * 97) - 0.5) * (0.35 + c);
     if (band > 0) {

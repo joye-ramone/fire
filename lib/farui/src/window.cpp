@@ -540,6 +540,8 @@ LRESULT Window::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 left_down_ = true;
                 SetCapture(hwnd_);
                 held_at_ = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                canvas_.ripple_at(held_at_);
+                animate();
                 if (events_.on_mouse_hold) SetTimer(hwnd_, kTimerMouseHold, 400, nullptr);
             }
             if (events_.on_mouse_down) {

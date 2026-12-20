@@ -28,10 +28,21 @@ struct Moment {
     static constexpr int kBoxes = 4;
     Box   boxes[kBoxes]{}; // what is raised, the highest last
     int   box_count = 0;
+    float glide = 0.0f; // how bright the focus is on its way, and where it is
+    Box   gliding{};
+    struct Wave {
+        float x = 0.0f, y = 0.0f;
+        float age = 1.0f; // from 0 to 1
+    };
+    static constexpr int kWaves = 4;
+    Wave  waves[kWaves]{};
+    static constexpr int kTail = 8;
+    POINTFLOAT tail[kTail]{}; // where the mouse is, and where it was
 };
 
-// What the curved glass shows at a pixel of the window. For the mouse.
-POINT curved_px(POINT at, int width, int height, float curve);
+// Which pixel of the picture curved glass and tilt show at one of the window. For the mouse.
+POINT seen_px(POINT at, int width, int height, const Effects& effects, const Moment& now);
+
 
 // A window's picture on its way to the screen through the shaders in crt.hlsl. All windows share
 // one Direct3D device, which is there only while a window has effects.

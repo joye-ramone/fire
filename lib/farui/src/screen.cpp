@@ -264,7 +264,10 @@ void Canvas::draw_screen(const Screen& screen) {
         rt_->GetTransform(&at);
         origin_ = { std::lround(at._31), std::lround(at._32) };
         raised_ = screen.raised();
-        if (std::exchange(focus_, screen.focus()) != screen.focus()) glinting_ = true;
+        if (Cells was = std::exchange(focus_, screen.focus()); was != focus_) {
+            came_from_ = was;
+            glinting_ = true;
+        }
     }
     if (crt_ && needs_lines()) {
         burning_.clear();

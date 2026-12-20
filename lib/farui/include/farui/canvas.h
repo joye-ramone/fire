@@ -15,6 +15,7 @@
 namespace farui {
 
 class CrtScreen;
+struct Box;
 struct Moment;
 
 // One character of a Screen, in pixels.
@@ -52,7 +53,8 @@ public:
     void switch_on() { switching_on_ = true; } // with the next picture
     void break_glass(float x, float y); // the same; x and y are parts of the window
 
-    // The lamp of mouse_light: the pixel the mouse is at, or that it has left.
+    void ripple_at(POINT px);
+    // For all that follows the mouse: the pixel the mouse is at, or that it has left.
     void point_at(POINT px);
     void point_away() { pointed_ = false; }
 
@@ -85,7 +87,9 @@ private:
     void draw_burning_lines();
     bool needs_lines() const { return theme_.effects.flames > 0.0f || theme_.effects.mouse_light > 0.0f; }
     bool lamp_settled() const;
+    Box  cell_box(const Cells& c) const;
     void place(Moment& m) const; // the boxes and the focus, in pixels
+    void follow_mouse(Moment& m, double passed);
     bool draw_cell_shape(char32_t ch, int x, int y, uint32_t rgb);
 
     Microsoft::WRL::ComPtr<ID2D1Factory>          d2d_factory_;
@@ -112,6 +116,14 @@ private:
     double   switched_on_ = -1.0; // when, in seconds; and so on
     bool     glinting_ = false;
     double   glint_ = -1.0;
+    Cells    came_from_{}; // where the focus was
+    double   glide_ = -1.0;
+    struct Wave {
+        float  x, y;
+        double at;
+    };
+    std::vector<Wave>       waves_;
+    std::vector<POINTFLOAT> tail_;
     bool     pointed_ = false; // the lamp goes after the mouse
     POINTFLOAT mouse_{}, lamp_{};
     float    lit_ = 0.0f;

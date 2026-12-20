@@ -24,14 +24,14 @@ enum Id {
     kDelete = 50, kDeleteCancel,
     kBar = 60, kMore, kStatesClose,
     kCheck = 100,
-    kEffects = 130, kReplay, kBreak, kEffectsClose, kLook = 140, kPart = 150, // and the next ones
+    kEffects = 130, kReplay, kBreak, kEffectsClose, kLook = 140, kPart = 200, // and the next ones
 };
 
 struct Part {
     const wchar_t* label;
     float Effects::* value;
 };
-constexpr Part kParts[] = { // kStillParts that stand still, then those that move
+constexpr Part kParts[] = { // in three groups: they stand still, they move, they react
     { L"&Scanlines:",      &Effects::scanlines }, { L"&Glow:",          &Effects::glow },
     { L"&Dark corners:",   &Effects::corners },   { L"C&urved glass:",  &Effects::curve },
     { L"Color s&tripes:",  &Effects::stripes },   { L"Color fr&inges:", &Effects::fringes },
@@ -42,9 +42,12 @@ constexpr Part kParts[] = { // kStillParts that stand still, then those that mov
     { L"Afterg&low:",      &Effects::afterglow }, { L"Switc&h-on:",     &Effects::switch_on },
     { L"Fla&mes:",         &Effects::flames },
     { L"Focus glint:",     &Effects::glint },     { L"Mouse light:",     &Effects::mouse_light },
+    { L"Click ripple:",    &Effects::ripple },    { L"Light trail:",     &Effects::trail },
+    { L"Tilt:",            &Effects::tilt },      { L"Lens:",            &Effects::lens },
+    { L"Gliding focus:",   &Effects::glide },
 };
 
-constexpr int kStillParts = 10;
+constexpr int kStillParts = 10, kMovingParts = 7, kReactingRows = 4;
 
 struct Look {
     const wchar_t* name;
@@ -65,6 +68,9 @@ const Look kLooks[] = {
     { L"All at once", { .scanlines = 0.4f, .glow = 0.6f, .corners = 0.5f, .curve = 0.4f, .shine = 0.5f, .cracks = 0.8f,
                         .noise = 0.3f, .flames = 0.6f, .switch_on = 0.6f } },
     { L"Lamp", { .glow = 0.3f, .shine = 0.2f, .shade = 0.8f, .glint = 0.7f, .mouse_light = 0.7f } },
+    { L"Playful", { .glow = 0.3f, .shade = 0.8f, .mouse_light = 0.5f, .ripple = 0.8f, .trail = 0.7f, .glide = 0.9f } },
+    { L"Card", { .glow = 0.3f, .shine = 0.5f, .shade = 0.8f, .mouse_light = 0.6f, .tilt = 0.9f, .glide = 0.7f } },
+    { L"Reader", { .shade = 0.6f, .lens = 0.8f, .glide = 0.6f } },
 };
 
 // A text that can be scrolled, wrapped and searched, and that grows.
@@ -276,23 +282,32 @@ struct Demo {
         f.check(kEffects, 0, 0, L"&Effects", theme.effects.any());
         int x = 0;
         for (int i = 0; i < static_cast<int>(std::size(kLooks)); ++i) {
-            if (i == 5) x = 0; // five in a row
+            if (i % 5 == 0) x = 0; // five in a row
             f.radio(kLook + i, 1, x, 1 + i / 5, kLooks[i].name, i == 0);
             x += static_cast<int>(std::wstring_view(kLooks[i].name).size()) + 5;
         }
-        f.line(0, 3, 29, L"Still");
-        f.line(33, 3, 29, L"Moving");
+        constexpr int kRight = 33, kTop = 5, kReacting = kTop + kStillParts; // where the groups are
+        f.line(0, kTop - 1, 29, L"Still");
+        f.line(kRight, kTop - 1, 29, L"Moving");
+        f.line(0, kReacting, 62, L"With the mouse and the focus");
         for (int i = 0; i < static_cast<int>(std::size(kParts)); ++i) {
-            bool still = i < kStillParts;
-            int column = still ? 0 : 33, row = 4 + (still ? i : i - kStillParts);
+            int column = 0, row = kTop + i;
+            if (i >= kStillParts + kMovingParts) {
+                int n = i - kStillParts - kMovingParts;
+                column = n < kReactingRows ? 0 : kRight;
+                row = kReacting + 1 + n % kReactingRows;
+            } else if (i >= kStillParts) {
+                column = kRight;
+                row = kTop + i - kStillParts;
+            }
             f.label(column, row, kParts[i].label);
             f.number(kPart + i, column + 16, row, 13, 0, 0, 100, 5);
         }
         show_parts();
-        f.line(14);
-        f.button(kReplay, 15, L"Switch on again");
-        f.button(kBreak, 15, L"Break again");
-        f.button(kEffectsClose, 15, L"&Close", true);
+        f.line(kReacting + 1 + kReactingRows);
+        f.button(kReplay, kReacting + 2 + kReactingRows, L"Switch on again");
+        f.button(kBreak, kReacting + 2 + kReactingRows, L"Break again");
+        f.button(kEffectsClose, kReacting + 2 + kReactingRows, L"&Close", true);
         f.on_change = [this](Control& c) {
             if (c.id >= kPart) looks.*kParts[c.id - kPart].value = static_cast<float>(c.value) / 100.0f;
             else if (c.id >= kLook) looks = kLooks[c.id - kLook].effects;
